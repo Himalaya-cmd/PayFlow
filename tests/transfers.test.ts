@@ -1,88 +1,26 @@
 import { randomUUID } from 'node:crypto';
-/**
- * PayFlow Transfer Integration Tests
- *
- * Tests for wallet-to-wallet transfers with double-entry ledger.
- */
-
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import request from 'supertest';
-import { createApp } from '../src/app.js';
-import {
-  query,
-} from '../src/shared/database/index.js';
-import { hashPassword } from '../src/shared/utils/crypto.js';
+import { query } from '../src/shared/database/index.js';
+import { app, funded, history, send, checkState, type Actor } from './transfer-fixtures.js';
 
-let app: ReturnType<typeof createApp>;
+let a: Actor;
+let b: Actor;
 let authToken: string;
-let userAId: string;
-let userBId: string;
 let walletAId: string;
 let walletBId: string;
 
-// Test setup: initialize database and create test users/wallets
-beforeAll(async () => {
-
-  app = createApp();
-
-  // Create test users directly in database
-  const password = randomUUID();
-  const passwordHash = await hashPassword(password);
-
-  const userA = await query<{ id: string }>(
-    `INSERT INTO users (email, password_hash, full_name)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (email) DO UPDATE SET password_hash = $2
-     RETURNING id`,
-    ['usera@test.com', passwordHash, 'User A']
-  );
-  userAId = userA.rows[0].id;
-
-  const userB = await query<{ id: string }>(
-    `INSERT INTO users (email, password_hash, full_name)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (email) DO UPDATE SET password_hash = $2
-     RETURNING id`,
-    ['userb@test.com', passwordHash, 'User B']
-  );
-  userBId = userB.rows[0].id;
-
-  // Create wallets for both users
-  const walletA = await query<{ id: string }>(
-    `INSERT INTO wallets (user_id, currency, balance)
-     VALUES ($1, 'INR', 100000)
-     ON CONFLICT (user_id) DO UPDATE SET balance = 100000
-     RETURNING id`,
-    [userAId]
-  );
-  walletAId = walletA.rows[0].id;
-
-  const walletB = await query<{ id: string }>(
-    `INSERT INTO wallets (user_id, currency, balance)
-     VALUES ($1, 'INR', 50000)
-     ON CONFLICT (user_id) DO UPDATE SET balance = 50000
-     RETURNING id`,
-    [userBId]
-  );
-  walletBId = walletB.rows[0].id;
-
-  // Login as user A to get auth token
-  const loginRes = await request(app)
-    .post('/api/v1/auth/login')
-    .send({ email: 'usera@test.com', password });
-
-  authToken = loginRes.body.accessToken;
-});
-
 beforeEach(async () => {
-  // Reset wallet balances before each test
-  await query(`UPDATE wallets SET balance = 100000 WHERE id = $1`, [walletAId]);
-  await query(`UPDATE wallets SET balance = 50000 WHERE id = $1`, [walletBId]);
+  a = await funded(100000);
+  b = await funded(50000);
+  authToken = a.token;
+  walletAId = a.id;
+  walletBId = b.id;
 });
 
 describe('POST /api/v1/transfers', () => {
   it('should successfully transfer between wallets', async () => {
-    const idempotencyKey = `test-transfer-${Date.now()}-${Math.random()}`;
+    const idempotencyKey = randomUUID();
 
     const res = await request(app)
       .post('/api/v1/transfers')
@@ -101,11 +39,12 @@ describe('POST /api/v1/transfers', () => {
     expect(res.body.fromWallet.id).toBe(walletAId);
     expect(res.body.toWallet.id).toBe(walletBId);
     expect(res.body.fromWallet.balanceAfterPaise).toBe(90000); // 100000 - 10000
-    expect(res.body.toWallet.balanceAfterPaise).toBe(60000); // 50000 + 10000
+    expect(res.body.toWallet).toEqual({ id: walletBId });
+    await checkState(a, b, 90000, 60000, 1);
   });
 
   it('should return 422 for insufficient funds', async () => {
-    const idempotencyKey = `test-insufficient-${Date.now()}-${Math.random()}`;
+    const idempotencyKey = randomUUID();
 
     const res = await request(app)
       .post('/api/v1/transfers')
@@ -123,7 +62,7 @@ describe('POST /api/v1/transfers', () => {
   }, 10000);
 
   it('should prevent transfer to same wallet', async () => {
-    const idempotencyKey = `test-self-${Date.now()}-${Math.random()}`;
+    const idempotencyKey = randomUUID();
 
     const res = await request(app)
       .post('/api/v1/transfers')
@@ -140,7 +79,7 @@ describe('POST /api/v1/transfers', () => {
   }, 10000);
 
   it('should enforce idempotency - duplicate request returns same result', async () => {
-    const idempotencyKey = `test-idempotent-${Date.now()}-${Math.random()}`;
+    const idempotencyKey = randomUUID();
 
     // First request
     const res1 = await request(app)
@@ -170,24 +109,25 @@ describe('POST /api/v1/transfers', () => {
     expect(res2.body.status).toBe('completed');
 
     // Wallet balances should only be affected once
-    const walletA = await query<{ balance: string }>(`SELECT balance FROM wallets WHERE id = $1`, [walletAId]);
-    const walletB = await query<{ balance: string }>(`SELECT balance FROM wallets WHERE id = $1`, [walletBId]);
+    const walletA = await query<{ balance: string }>(`SELECT balance FROM wallets WHERE id = $1`, [
+      walletAId,
+    ]);
+    const walletB = await query<{ balance: string }>(`SELECT balance FROM wallets WHERE id = $1`, [
+      walletBId,
+    ]);
     expect(walletA.rows[0].balance).toBe('95000'); // 100000 - 5000 (only once)
     expect(walletB.rows[0].balance).toBe('55000'); // 50000 + 5000 (only once)
   });
 
   it('should reject duplicate idempotency key with different parameters', async () => {
-    const idempotencyKey = `test-conflict-${Date.now()}-${Math.random()}`;
+    const idempotencyKey = randomUUID();
 
     // First request
-    await request(app)
-      .post('/api/v1/transfers')
-      .set('Authorization', `Bearer ${authToken}`)
-      .send({
-        idempotencyKey,
-        toWalletId: walletBId,
-        amountPaise: 1000,
-      });
+    await request(app).post('/api/v1/transfers').set('Authorization', `Bearer ${authToken}`).send({
+      idempotencyKey,
+      toWalletId: walletBId,
+      amountPaise: 1000,
+    });
 
     // Second request with same key but different amount
     const res = await request(app)
@@ -205,7 +145,7 @@ describe('POST /api/v1/transfers', () => {
   });
 
   it('should return 400 for invalid amount (zero or negative)', async () => {
-    const idempotencyKey = `test-invalid-amount-${Date.now()}-${Math.random()}`;
+    const idempotencyKey = randomUUID();
 
     const res = await request(app)
       .post('/api/v1/transfers')
@@ -221,7 +161,7 @@ describe('POST /api/v1/transfers', () => {
   });
 
   it('should return 400 for invalid toWalletId format', async () => {
-    const idempotencyKey = `test-invalid-wallet-${Date.now()}-${Math.random()}`;
+    const idempotencyKey = randomUUID();
 
     const res = await request(app)
       .post('/api/v1/transfers')
@@ -237,21 +177,20 @@ describe('POST /api/v1/transfers', () => {
   });
 
   it('should return 401 without authentication', async () => {
-    const idempotencyKey = `test-no-auth-${Date.now()}-${Math.random()}`;
+    const idempotencyKey = randomUUID();
 
-    const res = await request(app)
-      .post('/api/v1/transfers')
-      .send({
-        idempotencyKey,
-        toWalletId: walletBId,
-        amountPaise: 10000,
-      });
+    const res = await request(app).post('/api/v1/transfers').send({
+      idempotencyKey,
+      toWalletId: walletBId,
+      amountPaise: 10000,
+    });
 
     expect(res.status).toBe(401);
+    await checkState(a, b, 100000, 50000, 0);
   });
 
   it('should create double-entry ledger entries', async () => {
-    const idempotencyKey = `test-ledger-${Date.now()}-${Math.random()}`;
+    const idempotencyKey = randomUUID();
 
     const res = await request(app)
       .post('/api/v1/transfers')
@@ -291,20 +230,21 @@ describe('POST /api/v1/transfers', () => {
   });
 
   it('should verify wallet balances match ledger entries', async () => {
-    const idempotencyKey = `test-balance-${Date.now()}-${Math.random()}`;
+    const idempotencyKey = randomUUID();
 
-    await request(app)
-      .post('/api/v1/transfers')
-      .set('Authorization', `Bearer ${authToken}`)
-      .send({
-        idempotencyKey,
-        toWalletId: walletBId,
-        amountPaise: 30000,
-      });
+    await request(app).post('/api/v1/transfers').set('Authorization', `Bearer ${authToken}`).send({
+      idempotencyKey,
+      toWalletId: walletBId,
+      amountPaise: 30000,
+    });
 
     // Get final wallet balances
-    const walletA = await query<{ balance: string }>(`SELECT balance FROM wallets WHERE id = $1`, [walletAId]);
-    const walletB = await query<{ balance: string }>(`SELECT balance FROM wallets WHERE id = $1`, [walletBId]);
+    const walletA = await query<{ balance: string }>(`SELECT balance FROM wallets WHERE id = $1`, [
+      walletAId,
+    ]);
+    const walletB = await query<{ balance: string }>(`SELECT balance FROM wallets WHERE id = $1`, [
+      walletBId,
+    ]);
 
     // Get latest ledger entries for each wallet
     const ledgerA = await query<{ balance_after: number }>(
@@ -323,22 +263,59 @@ describe('POST /api/v1/transfers', () => {
   });
 });
 
-describe('GET /api/v1/transfers/:transactionId', () => {
-  it('returns 501 not implemented', async () => {
-    const res = await request(app)
-      .get('/api/v1/transfers/00000000-0000-0000-0000-000000000000')
-      .set('Authorization', `Bearer ${authToken}`);
-
-    expect(res.status).toBe(501);
-  });
+it('limits detail to participants and hides private snapshots and keys', async () => {
+  const other = await funded(0);
+  const result = await send(a, b, 123).expect(201);
+  const id = result.body.transactionId;
+  for (const actor of [a, b]) {
+    const detail = await history(actor, '/' + id.toUpperCase()).expect(200);
+    expect(detail.body).toEqual({
+      transactionId: id,
+      amountPaise: 123,
+      status: 'completed',
+      direction: actor === a ? 'sent' : 'received',
+      fromWallet: { id: a.id },
+      toWallet: { id: b.id },
+      description: null,
+      createdAt: expect.any(String),
+      completedAt: expect.any(String),
+    });
+    const list = await history(actor).expect(200);
+    expect(list.body.transfers).toEqual([detail.body]);
+  }
+  await history(other, '/' + id).expect(404);
+  await history(other, '/' + randomUUID()).expect(404);
+  await history(a, '/invalid').expect(400);
+  expect((await history(other)).body.transfers).toEqual([]);
+  await request(app)
+    .get('/api/v1/transfers/' + id)
+    .expect(401);
+  await request(app).get('/api/v1/transfers').expect(401);
 });
 
-describe('GET /api/v1/transfers', () => {
-  it('returns 501 not implemented', async () => {
-    const res = await request(app)
-      .get('/api/v1/transfers')
-      .set('Authorization', `Bearer ${authToken}`);
-
-    expect(res.status).toBe(501);
-  });
+it('validates numeric pagination and applies deterministic ordering', async () => {
+  await send(a, b, 1, 'one').expect(201);
+  await send(b, a, 1, 'two').expect(201);
+  const expected = await query(
+    'SELECT id FROM transactions WHERE source_wallet_id=$1 OR destination_wallet_id=$1 ORDER BY created_at DESC,id DESC',
+    [a.id]
+  );
+  for (const offset of [0, 1]) {
+    const res = await history(a, '?limit=1&offset=' + offset).expect(200);
+    expect(res.body).toMatchObject({ limit: 1, offset });
+    expect(res.body.transfers.map((t: { transactionId: string }) => t.transactionId)).toEqual([
+      expected.rows[offset].id,
+    ]);
+  }
+  for (const bad of [
+    'limit=0',
+    'limit=101',
+    'offset=-1',
+    'limit=1.5',
+    'limit=1&limit=2',
+    'offset=100001',
+    'userId=x',
+  ]) {
+    await history(a, '?' + bad).expect(400);
+  }
 });

@@ -1,181 +1,115 @@
-/**
- * PayFlow Transfer Service
- *
- * Business logic for wallet-to-wallet transfers with double-entry ledger.
- * Implements atomic transfers with concurrency safety and idempotency.
- */
-
 import { withTransaction } from '../../../shared/database/index.js';
-import { logger } from '../../../shared/logging/index.js';
+import {
+  InsufficientFundsError,
+  IdempotencyError,
+  NotFoundError,
+  BusinessRuleError,
+} from '../../../shared/errors/index.js';
+import {
+  lockTransferWallets,
+  parseBalance,
+  updateBalance,
+} from '../../wallets/repositories/wallet.repository.js';
+import type { TransferInput, HistoryQuery } from '../validation/transfer.schema.js';
 import {
   createTransaction,
   findTransactionByIdempotencyKey,
   updateTransactionStatus,
   createLedgerEntry,
-  lockWalletsForTransfer,
+  getDebitSnapshot,
+  participantTransfers,
 } from '../repositories/transfer.repository.js';
-import { updateBalance, getWalletById } from '../../wallets/repositories/wallet.repository.js';
-import { InsufficientFundsError, IdempotencyError, NotFoundError, BusinessRuleError } from '../../../shared/errors/index.js';
 
-export interface TransferInput {
-  idempotencyKey: string;
-  fromWalletId: string;
-  toWalletId: string;
-  amountPaise: number; // amount in paise (INR minor units)
-  description?: string;
-}
+export async function executeTransfer(userId: string, input: TransferInput) {
+  return withTransaction(async client => {
+    await client.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+    const { source, destination } = await lockTransferWallets(client, userId, input.toWalletId);
+    if (!source) throw new NotFoundError('Source wallet');
 
-export interface TransferResult {
-  transactionId: string;
-  status: 'pending' | 'completed' | 'failed';
-  fromWallet: {
-    id: string;
-    balanceBefore: number;
-    balanceAfter: number;
-  };
-  toWallet: {
-    id: string;
-    balanceBefore: number;
-    balanceAfter: number;
-  };
-  amountPaise: number;
-}
-
-/**
- * Execute a wallet-to-wallet transfer with double-entry ledger.
- *
- * This function:
- * 1. Checks idempotency key (returns existing transaction if found)
- * 2. Locks both wallets in consistent order (prevents deadlocks)
- * 3. Validates source wallet has sufficient balance
- * 4. Creates transaction record (PENDING)
- * 5. Debits source wallet, creates debit ledger entry
- * 6. Credits destination wallet, creates credit ledger entry
- * 7. Marks transaction COMPLETED
- * 8. All operations happen atomically in a single DB transaction
- *
- * @throws InsufficientFundsError - if source wallet balance < amount
- * @throws IdempotencyError - if idempotency key exists with different params
- * @throws NotFoundError - if wallet not found
- * @throws BusinessRuleError - if trying to transfer to self or invalid amount
- */
-export async function executeTransfer(input: TransferInput): Promise<TransferResult> {
-  // Validate inputs
-  if (input.amountPaise <= 0) {
-    throw new BusinessRuleError('Transfer amount must be positive');
-  }
-
-  if (input.fromWalletId === input.toWalletId) {
-    throw new BusinessRuleError('Cannot transfer to the same wallet');
-  }
-
-  return await withTransaction(async (client) => {
-    // Step 1: Check idempotency - return existing transaction if found
-    const existingTx = await findTransactionByIdempotencyKey(client, input.idempotencyKey);
-    if (existingTx) {
-      // Verify the existing transaction matches the current request
+    // READ COMMITTED gives this statement a fresh snapshot after the lock wait.
+    const prior = await findTransactionByIdempotencyKey(client, source.id, input.idempotencyKey);
+    if (prior) {
       if (
-        existingTx.source_wallet_id !== input.fromWalletId ||
-        existingTx.destination_wallet_id !== input.toWalletId ||
-        BigInt(existingTx.amount) !== BigInt(input.amountPaise)
+        prior.type !== 'transfer' ||
+        prior.status !== 'completed' ||
+        prior.destination_wallet_id !== input.toWalletId ||
+        BigInt(prior.amount) !== BigInt(input.amountPaise) ||
+        (prior.description?.trim() || undefined) !== input.description
       ) {
         throw new IdempotencyError(input.idempotencyKey);
       }
-      // Return existing transaction result
-      logger.info({ transactionId: existingTx.id }, 'Idempotent transfer request');
-      return {
-        transactionId: existingTx.id,
-        status: existingTx.status,
-        fromWallet: { id: input.fromWalletId, balanceBefore: 0, balanceAfter: 0 },
-        toWallet: { id: input.toWalletId, balanceBefore: 0, balanceAfter: 0 },
-        amountPaise: input.amountPaise,
-      };
+      const after = await getDebitSnapshot(client, prior.id, source.id);
+      return { transactionId: prior.id, sourceId: source.id, balanceAfter: parseBalance(after) };
     }
 
-    // Step 2: Lock both wallets in consistent order to prevent deadlocks
-    await lockWalletsForTransfer(client, input.fromWalletId, input.toWalletId);
-
-    // Step 3: Get current wallet balances (after locks acquired)
-    const fromWallet = await getWalletById(input.fromWalletId, client);
-    const toWallet = await getWalletById(input.toWalletId, client);
-
-    if (!fromWallet) {
-      throw new NotFoundError('Source wallet not found');
+    if (!destination) throw new NotFoundError('Destination wallet');
+    if (source.id === destination.id)
+      throw new BusinessRuleError('Cannot transfer to the same wallet');
+    if (source.currency !== destination.currency)
+      throw new BusinessRuleError('Wallet currencies differ');
+    if (source.balance < input.amountPaise) {
+      throw new InsufficientFundsError(source.balance, input.amountPaise);
     }
-    if (!toWallet) {
-      throw new NotFoundError('Destination wallet not found');
+    if (BigInt(destination.balance) + BigInt(input.amountPaise) > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new BusinessRuleError('Transfer exceeds supported balance range');
     }
 
-    const fromBalanceBefore = fromWallet.balance;
-    const toBalanceBefore = toWallet.balance;
-
-    // Step 4: Check sufficient funds
-    if (fromBalanceBefore < input.amountPaise) {
-      throw new InsufficientFundsError(fromBalanceBefore, input.amountPaise);
-    }
-
-    // Step 5: Create transaction record (PENDING)
     const transaction = await createTransaction(client, {
       idempotencyKey: input.idempotencyKey,
-      sourceWalletId: input.fromWalletId,
-      destinationWalletId: input.toWalletId,
+      sourceWalletId: source.id,
+      destinationWalletId: destination.id,
       amount: input.amountPaise,
       type: 'transfer',
       description: input.description,
     });
 
-    // Step 6: Debit source wallet
-    const fromWalletAfterDebit = await updateBalance(client, input.fromWalletId, -input.amountPaise);
+    const fromWalletAfterDebit = await updateBalance(client, source.id, -input.amountPaise);
     const fromBalanceAfter = fromWalletAfterDebit.balance;
 
     // Create debit ledger entry
     await createLedgerEntry(client, {
       transactionId: transaction.id,
-      walletId: input.fromWalletId,
+      walletId: source.id,
       entryType: 'debit',
       amount: input.amountPaise,
       balanceAfter: fromBalanceAfter,
     });
 
-    // Step 7: Credit destination wallet
-    const toWalletAfterCredit = await updateBalance(client, input.toWalletId, input.amountPaise);
+    const toWalletAfterCredit = await updateBalance(client, destination.id, input.amountPaise);
     const toBalanceAfter = toWalletAfterCredit.balance;
 
     // Create credit ledger entry
     await createLedgerEntry(client, {
       transactionId: transaction.id,
-      walletId: input.toWalletId,
+      walletId: destination.id,
       entryType: 'credit',
       amount: input.amountPaise,
       balanceAfter: toBalanceAfter,
     });
 
-    // Step 8: Mark transaction COMPLETED
     await updateTransactionStatus(client, transaction.id, 'completed');
 
-    return {
-      transactionId: transaction.id,
-      status: 'completed',
-      fromWallet: {
-        id: input.fromWalletId,
-        balanceBefore: fromBalanceBefore,
-        balanceAfter: fromBalanceAfter,
-      },
-      toWallet: {
-        id: input.toWalletId,
-        balanceBefore: toBalanceBefore,
-        balanceAfter: toBalanceAfter,
-      },
-      amountPaise: input.amountPaise,
-    };
+    return { transactionId: transaction.id, sourceId: source.id, balanceAfter: fromBalanceAfter };
   });
 }
 
-/**
- * Get transfer/transaction by ID with ledger entries.
- */
-export function getTransferById(_transactionId: string): Promise<null> {
-  // This would fetch transaction + ledger entries
-  // Implementation can be added when needed for transaction history
-  return Promise.resolve(null);
+export async function getTransfers(userId: string, page: HistoryQuery, transactionId?: string) {
+  const rows = await participantTransfers(userId, page.limit, page.offset, transactionId);
+  return rows.map(row => ({
+    transactionId: row.id,
+    status: row.status,
+    amountPaise: parseBalance(row.amount),
+    direction: row.direction,
+    fromWallet: { id: row.source_wallet_id },
+    toWallet: { id: row.destination_wallet_id },
+    description: row.description,
+    createdAt: row.created_at,
+    completedAt: row.completed_at,
+  }));
+}
+
+export async function getTransferById(userId: string, transactionId: string) {
+  const [transfer] = await getTransfers(userId, { limit: 1, offset: 0 }, transactionId);
+  if (!transfer) throw new NotFoundError('Transfer');
+  return transfer;
 }

@@ -5,7 +5,7 @@
  */
 
 import type { PoolClient, QueryResultRow } from 'pg';
-import { queryWithClient } from '../../../shared/database/index.js';
+import { query, queryWithClient } from '../../../shared/database/index.js';
 import { logger } from '../../../shared/logging/index.js';
 
 export interface TransactionRecord {
@@ -87,6 +87,7 @@ export async function createTransaction(
  */
 export async function findTransactionByIdempotencyKey(
   client: PoolClient,
+  sourceWalletId: string,
   idempotencyKey: string
 ): Promise<TransactionRecord | null> {
   const queryFn = <T extends QueryResultRow>(text: string, params?: unknown[]) =>
@@ -95,8 +96,8 @@ export async function findTransactionByIdempotencyKey(
   const result = await queryFn<TransactionRecord>(
     `SELECT id, idempotency_key, source_wallet_id, destination_wallet_id, amount, status, type, description, created_at, completed_at
      FROM transactions
-     WHERE idempotency_key = $1`,
-    [idempotencyKey]
+     WHERE source_wallet_id = $1 AND idempotency_key = $2`,
+    [sourceWalletId, idempotencyKey]
   );
 
   return (result.rows[0] as TransactionRecord | undefined) ?? null;
@@ -133,7 +134,7 @@ export async function updateTransactionStatus(
 
 /**
  * Create a ledger entry (debit or credit).
- * Ledger entries are immutable - this will fail if entry already exists for this transaction+wallet.
+ * Each transaction can have one entry per side. V008 checks the pair at commit.
  */
 export async function createLedgerEntry(
   client: PoolClient,
@@ -162,69 +163,42 @@ export async function createLedgerEntry(
   return entry;
 }
 
-/**
- * Get ledger entries for a transaction.
- */
-export async function getLedgerEntriesByTransaction(
-  client: PoolClient,
-  transactionId: string
-): Promise<LedgerEntryRecord[]> {
-  const queryFn = <T extends QueryResultRow>(text: string, params?: unknown[]) =>
-    queryWithClient<T>(client, text, params);
-
-  const result = await queryFn<LedgerEntryRecord>(
-    `SELECT id, transaction_id, wallet_id, entry_type, amount, balance_after, created_at
-     FROM ledger_entries
-     WHERE transaction_id = $1
-     ORDER BY created_at`,
-    [transactionId]
+export async function getDebitSnapshot(client: PoolClient, transactionId: string, walletId: string) {
+  const result = await queryWithClient<{ balance_after: string }>(
+    client,
+    `SELECT balance_after FROM ledger_entries
+     WHERE transaction_id = $1 AND wallet_id = $2 AND entry_type = 'debit'`,
+    [transactionId, walletId]
   );
-
-  return result.rows;
+  const debit = result.rows[0];
+  if (!debit) throw new Error('Missing transfer debit');
+  return debit.balance_after;
 }
 
-/**
- * Get ledger entries for a wallet (audit trail).
- */
-export async function getLedgerEntriesByWallet(
-  client: PoolClient,
-  walletId: string,
-  limit = 50,
-  offset = 0
-): Promise<LedgerEntryRecord[]> {
-  const queryFn = <T extends QueryResultRow>(text: string, params?: unknown[]) =>
-    queryWithClient<T>(client, text, params);
-
-  const result = await queryFn<LedgerEntryRecord>(
-    `SELECT id, transaction_id, wallet_id, entry_type, amount, balance_after, created_at
-     FROM ledger_entries
-     WHERE wallet_id = $1
-     ORDER BY created_at DESC
-     LIMIT $2 OFFSET $3`,
-    [walletId, limit, offset]
-  );
-
-  return result.rows;
+interface HistoryRow {
+  id: string;
+  status: TransactionRecord['status'];
+  amount: string;
+  description: string | null;
+  source_wallet_id: string;
+  destination_wallet_id: string;
+  direction: 'sent' | 'received';
+  created_at: Date;
+  completed_at: Date | null;
 }
 
-/**
- * Lock wallets for transfer in a consistent order to prevent deadlocks.
- * Always lock the wallet with the lower UUID first.
- */
-export async function lockWalletsForTransfer(
-  client: PoolClient,
-  walletId1: string,
-  walletId2: string
-): Promise<{ wallet1: string; wallet2: string }> {
-  // Order wallets by ID to prevent deadlocks
-  const [firstWalletId, secondWalletId] =
-    walletId1 < walletId2 ? [walletId1, walletId2] : [walletId2, walletId1];
-
-  // Lock first wallet
-  await queryWithClient(client, `SELECT id, balance FROM wallets WHERE id = $1 FOR UPDATE`, [firstWalletId]);
-
-  // Lock second wallet
-  await queryWithClient(client, `SELECT id, balance FROM wallets WHERE id = $1 FOR UPDATE`, [secondWalletId]);
-
-  return { wallet1: firstWalletId, wallet2: secondWalletId };
+// Select only data shared by participants. Never select a key or a balance here.
+export async function participantTransfers(
+  userId: string, limit: number, offset: number, transactionId?: string
+) {
+  const result = await query<HistoryRow>(
+    `SELECT t.id, t.status, t.amount, t.description, t.source_wallet_id, t.destination_wallet_id,
+            t.created_at, t.completed_at,
+            CASE WHEN w.id = t.source_wallet_id THEN 'sent' ELSE 'received' END AS direction
+     FROM wallets w JOIN transactions t ON w.id IN (t.source_wallet_id, t.destination_wallet_id)
+     WHERE w.user_id = $1 AND t.type = 'transfer' AND ($2::uuid IS NULL OR t.id = $2)
+     ORDER BY t.created_at DESC, t.id DESC LIMIT $3 OFFSET $4`,
+    [userId, transactionId ?? null, limit, offset]
+  );
+  return result.rows;
 }

@@ -9,7 +9,7 @@ import { query, queryWithClient } from '../../../shared/database/index.js';
 import { logger } from '../../../shared/logging/index.js';
 
 // pg returns int8 as decimal text. Keep the existing numeric API exact.
-function parseBalance(value: string): number {
+export function parseBalance(value: string): number {
   const amount = Number(value);
   if (!Number.isSafeInteger(amount) || amount < 0) throw new RangeError('Invalid wallet balance');
   return amount;
@@ -87,16 +87,19 @@ export async function getWalletByUserId(userId: string, walletId?: string): Prom
   return result.rows[0] ? toWallet(result.rows[0]) : null;
 }
 
-/**
- * Get wallet by wallet ID.
- */
-export async function getWalletById(walletId: string, client?: PoolClient): Promise<Wallet | null> {
-  const sql = 'SELECT id, user_id, balance, currency, created_at, updated_at FROM wallets WHERE id = $1';
-  const result = client
-    ? await queryWithClient<WalletRecord>(client, sql, [walletId])
-    : await query<WalletRecord>(sql, [walletId]);
-
-  return result.rows[0] ? toWallet(result.rows[0]) : null;
+export async function lockTransferWallets(client: PoolClient, userId: string, recipientId: string) {
+  // Let PostgreSQL order canonical UUIDs, even for transfers in opposite directions.
+  const result = await queryWithClient<WalletRecord>(
+    client,
+    `SELECT id, user_id, balance, currency, created_at, updated_at FROM wallets
+     WHERE user_id = $1 OR id = $2 ORDER BY id FOR UPDATE`,
+    [userId, recipientId]
+  );
+  const wallets = result.rows.map(toWallet);
+  return {
+    source: wallets.find(wallet => wallet.user_id === userId),
+    destination: wallets.find(wallet => wallet.id === recipientId),
+  };
 }
 
 /**

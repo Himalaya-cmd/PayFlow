@@ -23,5 +23,6 @@ export const validate = (schema: AnyZodObject): RequestHandler =>
     }
     if ('body' in result.data) req.body = result.data['body'] as unknown;
     if ('params' in result.data) req.params = result.data['params'] as typeof req.params;
+    if ('query' in result.data) req.query = result.data['query'] as typeof req.query;
     next();
   };
