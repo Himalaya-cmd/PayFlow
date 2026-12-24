@@ -8,13 +8,26 @@ import type { PoolClient, QueryResultRow } from 'pg';
 import { query, queryWithClient } from '../../../shared/database/index.js';
 import { logger } from '../../../shared/logging/index.js';
 
+// pg returns int8 as decimal text. Keep the existing numeric API exact.
+function parseBalance(value: string): number {
+  const amount = Number(value);
+  if (!Number.isSafeInteger(amount) || amount < 0) throw new RangeError('Invalid wallet balance');
+  return amount;
+}
+
 export interface WalletRecord {
   id: string;
   user_id: string;
-  balance: number; // BIGINT in paise
+  balance: string; // BIGINT in paise
   currency: string;
   created_at: Date;
   updated_at: Date;
+}
+
+type Wallet = Omit<WalletRecord, 'balance'> & { balance: number };
+
+function toWallet(record: WalletRecord): Wallet {
+  return { ...record, balance: parseBalance(record.balance) };
 }
 
 export interface CreateWalletInput {
@@ -29,7 +42,7 @@ export interface CreateWalletInput {
 export async function createWallet(
   client: PoolClient | null,
   input: CreateWalletInput
-): Promise<WalletRecord> {
+): Promise<Wallet> {
   const queryFn = client
     ? <T extends QueryResultRow>(text: string, params?: unknown[]) => queryWithClient<T>(client, text, params)
     : <T extends QueryResultRow>(text: string, params?: unknown[]) => query<T>(text, params);
@@ -51,19 +64,19 @@ export async function createWallet(
     );
     const wallet = existing.rows[0] as unknown as WalletRecord | undefined;
     if (!wallet) throw new Error('Wallet not found after creation');
-    return wallet;
+    return toWallet(wallet);
   }
 
   const wallet = result.rows[0] as unknown as WalletRecord;
   if (!wallet) throw new Error('Wallet creation failed');
   logger.debug({ walletId: wallet.id, userId: input.userId }, 'Wallet created');
-  return wallet;
+  return toWallet(wallet);
 }
 
 /**
  * Get wallet by user ID.
  */
-export async function getWalletByUserId(userId: string): Promise<WalletRecord | null> {
+export async function getWalletByUserId(userId: string): Promise<Wallet | null> {
   const result = await query<WalletRecord>(
     `SELECT id, user_id, balance, currency, created_at, updated_at
      FROM wallets
@@ -71,21 +84,19 @@ export async function getWalletByUserId(userId: string): Promise<WalletRecord | 
     [userId]
   );
 
-  return (result.rows[0] as WalletRecord | undefined) ?? null;
+  return result.rows[0] ? toWallet(result.rows[0]) : null;
 }
 
 /**
  * Get wallet by wallet ID.
  */
-export async function getWalletById(walletId: string): Promise<WalletRecord | null> {
-  const result = await query<WalletRecord>(
-    `SELECT id, user_id, balance, currency, created_at, updated_at
-     FROM wallets
-     WHERE id = $1`,
-    [walletId]
-  );
+export async function getWalletById(walletId: string, client?: PoolClient): Promise<Wallet | null> {
+  const sql = 'SELECT id, user_id, balance, currency, created_at, updated_at FROM wallets WHERE id = $1';
+  const result = client
+    ? await queryWithClient<WalletRecord>(client, sql, [walletId])
+    : await query<WalletRecord>(sql, [walletId]);
 
-  return (result.rows[0] as WalletRecord | undefined) ?? null;
+  return result.rows[0] ? toWallet(result.rows[0]) : null;
 }
 
 /**
@@ -96,7 +107,7 @@ export async function updateBalance(
   client: PoolClient,
   walletId: string,
   amountDelta: number // positive for credit, negative for debit
-): Promise<WalletRecord> {
+): Promise<Wallet> {
   const result = await queryWithClient<WalletRecord>(
     client,
     `UPDATE wallets
@@ -113,17 +124,17 @@ export async function updateBalance(
   const wallet = result.rows[0];
   if (!wallet) throw new Error('Wallet update failed');
   logger.debug({ walletId, amountDelta, newBalance: wallet.balance }, 'Wallet balance updated');
-  return wallet;
+  return toWallet(wallet);
 }
 
 /**
  * Get wallet balance for display (returns paise as number).
  */
 export async function getBalance(walletId: string): Promise<number | null> {
-  const result = await query<{ balance: number }>(
+  const result = await query<{ balance: string }>(
     `SELECT balance FROM wallets WHERE id = $1`,
     [walletId]
   );
 
-  return result.rows[0]?.balance ?? null;
+  return result.rows[0] ? parseBalance(result.rows[0].balance) : null;
 }

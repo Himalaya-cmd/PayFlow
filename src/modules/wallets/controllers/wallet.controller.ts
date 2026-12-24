@@ -6,7 +6,7 @@
 
 import type { Request, Response, RequestHandler } from 'express';
 import { asyncHandler } from '../../../shared/middleware/index.js';
-import { getOrCreateWallet, formatBalance } from '../services/wallet.service.js';
+import { getOrCreateWallet, getWallet, formatBalance } from '../services/wallet.service.js';
 
 /**
  * GET /wallet
@@ -42,10 +42,11 @@ export const getWalletByIdController: RequestHandler = asyncHandler(async (req: 
     return;
   }
 
-  // In a real app, you'd check if user owns this wallet or has permission
-  const { getWallet } = await import('../services/wallet.service.js');
-  const wallet = await getWallet(walletId);
-
+  if (!req.user) {
+    res.status(401).json({ error: { code: 'AUTHENTICATION_ERROR', message: 'Not authenticated' } });
+    return;
+  }
+  const wallet = await getWallet(walletId, req.user.id);
   res.json({
     wallet: {
       id: wallet.id,

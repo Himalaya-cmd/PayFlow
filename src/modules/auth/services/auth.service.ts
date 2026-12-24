@@ -8,7 +8,7 @@ import {
   createUser,
   findUserByEmail,
   findUserById,
-  emailExists,
+  updatePasswordHash,
 } from '../repositories/user.repository.js';
 import { createWallet } from '../../wallets/repositories/wallet.repository.js';
 import { withTransaction } from '../../../shared/database/index.js';
@@ -48,31 +48,26 @@ export async function register(
   password: string,
   fullName: string
 ): Promise<RegisterResult> {
-  // Check if email already exists
-  const exists = await emailExists(email);
-  if (exists) {
-    throw new ConflictError('Email already registered');
-  }
-
   const passwordHash = await hashPassword(password);
-
-  // Use transaction to ensure user + wallet created atomically
-  const user = await withTransaction(async (client) => {
-    const newUser = await createUser(client, {
-      email,
-      passwordHash,
-      fullName,
-    });
-
-    // Create wallet for the user
+  const user = await withTransaction(async client => {
+    const newUser = await createUser(client, { email, passwordHash, fullName });
     await createWallet(client, { userId: newUser.id });
-
     return newUser;
+  }).catch((error: unknown) => {
+    if (
+      error instanceof Error &&
+      'code' in error && error.code === '23505' &&
+      'constraint' in error &&
+      (error.constraint === 'users_email_key' || error.constraint === 'users_lower_email_key')
+    ) {
+      throw new ConflictError('Email already registered');
+    }
+    throw error;
   });
 
   const tokens = generateTokens(user.id, user.email);
 
-  logger.info({ userId: user.id, email }, 'User registered');
+  logger.info({ userId: user.id }, 'User registered');
 
   return {
     user: {
@@ -100,7 +95,7 @@ export async function login(email: string, password: string): Promise<LoginResul
 
   const tokens = generateTokens(user.id, user.email);
 
-  logger.info({ userId: user.id, email }, 'User logged in');
+  logger.info({ userId: user.id }, 'User logged in');
 
   return {
     user: {
@@ -190,8 +185,7 @@ export async function changePassword(userId: string, currentPassword: string, ne
 
   const newPasswordHash = await hashPassword(newPassword);
   await withTransaction(async (client) => {
-    const { queryWithClient } = await import('../../../shared/database/index.js');
-    await queryWithClient(client, `UPDATE users SET password_hash = $1 WHERE id = $2`, [newPasswordHash, userId]);
+    await updatePasswordHash(client, userId, newPasswordHash);
   });
 
   logger.info({ userId }, 'Password changed');

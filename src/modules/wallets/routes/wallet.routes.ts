@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { validate } from '../../../shared/middleware/validate.js';
 /**
  * PayFlow Wallet Routes
  */
@@ -45,6 +47,6 @@ router.get('/', authenticate, getWalletController);
  *       404:
  *         description: Wallet not found
  */
-router.get('/:walletId', authenticate, getWalletByIdController);
+router.get('/:walletId', authenticate, validate(z.object({ params: z.object({ walletId: z.string().uuid() }) })), getWalletByIdController);
 
 export default router;

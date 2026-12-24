@@ -7,7 +7,7 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { config } from '../config/index.js';
-import { logger } from '../logging/index.js';
+import { z } from 'zod';
 
 /**
  * Bcrypt cost factor.
@@ -55,7 +55,7 @@ export function generateAccessToken(userId: string, email: string): string {
   return jwt.sign(
     { sub: userId, email, type: 'access' },
     config.jwt.accessSecret,
-    { expiresIn: config.jwt.accessExpiry as `${number}${'ms' | 's' | 'm' | 'h' | 'd' | 'w' | 'y'}` }
+    { expiresIn: config.jwt.accessExpiry }
   );
 }
 
@@ -69,7 +69,7 @@ export function generateRefreshToken(userId: string, email: string): string {
   return jwt.sign(
     { sub: userId, email, type: 'refresh' },
     config.jwt.refreshSecret,
-    { expiresIn: config.jwt.refreshExpiry as `${number}${'ms' | 's' | 'm' | 'h' | 'd' | 'w' | 'y'}` }
+    { expiresIn: config.jwt.refreshExpiry }
   );
 }
 
@@ -83,29 +83,14 @@ export function generateRefreshToken(userId: string, email: string): string {
 export function verifyToken(token: string, type: 'access' | 'refresh'): JwtPayload {
   const secret = type === 'access' ? config.jwt.accessSecret : config.jwt.refreshSecret;
 
-  try {
-    const decoded = jwt.verify(token, secret) as JwtPayload;
-
-    if (decoded.type !== type) {
-      throw new Error(`Invalid token type: expected ${type}, got ${decoded.type}`);
-    }
-
-    return decoded;
-  } catch (error) {
-    logger.debug({ error: (error as Error).message, type }, 'Token verification failed');
-    throw error;
-  }
-}
-
-/**
- * Decode a JWT without verification (for debugging/logging).
- * @param token - JWT string
- * @returns Decoded payload or null if malformed
- */
-export function decodeToken(token: string): JwtPayload | null {
-  try {
-    return jwt.decode(token) as JwtPayload | null;
-  } catch {
-    return null;
-  }
+  const decoded = jwt.verify(token, secret, { algorithms: ['HS256'] });
+  const payload = z.object({
+    sub: z.string().uuid(),
+    email: z.string().email(),
+    type: z.enum(['access', 'refresh']),
+    exp: z.number().int(),
+    iat: z.number().int().optional(),
+  }).parse(decoded);
+  if (payload.type !== type) throw new Error('Wrong token type');
+  return payload;
 }

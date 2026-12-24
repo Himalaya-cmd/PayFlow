@@ -38,9 +38,9 @@ export async function getOrCreateWallet(userId: string): Promise<WalletInfo> {
 /**
  * Get wallet by wallet ID.
  */
-export async function getWallet(walletId: string): Promise<WalletInfo> {
+export async function getWallet(walletId: string, userId: string): Promise<WalletInfo> {
   const wallet = await getWalletById(walletId);
-  if (!wallet) {
+  if (!wallet || wallet.user_id !== userId) {
     throw new NotFoundError('Wallet');
   }
 
@@ -67,6 +67,11 @@ export async function getWalletBalance(walletId: string): Promise<number> {
  * Format balance for display (paise to rupees string).
  */
 export function formatBalance(paise: number): string {
-  const rupees = (paise / 100).toFixed(2);
-  return `₹${rupees}`;
+  return `₹${formatPaise(paise)}`;
+}
+
+export function formatPaise(paise: number): string {
+  if (!Number.isSafeInteger(paise) || paise < 0) throw new RangeError('Invalid wallet balance');
+  const digits = String(paise).padStart(3, '0');
+  return `${digits.slice(0, -2)}.${digits.slice(-2)}`;
 }

@@ -41,7 +41,7 @@ export async function createUser(
     [input.email, input.passwordHash, input.fullName]
   );
 
-  const user = result.rows[0] as unknown as UserRecord;
+  const user = result.rows[0];
   if (!user) throw new Error('User creation failed');
   logger.debug({ userId: user.id }, 'User created');
   return user;
@@ -54,7 +54,7 @@ export async function findUserByEmail(email: string): Promise<UserRecord | null>
   const result = await query<UserRecord>(
     `SELECT id, email, password_hash, full_name, created_at, updated_at
      FROM users
-     WHERE email = $1`,
+     WHERE lower(email) = $1`,
     [email]
   );
 
@@ -93,16 +93,4 @@ export async function updatePasswordHash(
   );
 
   logger.debug({ userId }, 'Password hash updated');
-}
-
-/**
- * Check if email exists.
- */
-export async function emailExists(email: string): Promise<boolean> {
-  const result = await query<{ exists: boolean }>(
-    `SELECT EXISTS(SELECT 1 FROM users WHERE email = $1) as exists`,
-    [email]
-  );
-
-  return result.rows[0]?.exists ?? false;
 }

@@ -8,6 +8,12 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
+const expiry = z.string().regex(/^[1-9]\d{0,5}[smhd]$/).transform(value => {
+  const seconds = { s: 1, m: 60, h: 3600, d: 86400 };
+  const unit = value.slice(-1) as keyof typeof seconds;
+  return Number(value.slice(0, -1)) * seconds[unit];
+});
+
 const configSchema = z.object({
   nodeEnv: z.enum(['development', 'test', 'production']).default('development'),
   port: z.coerce.number().int().positive().default(3000),
@@ -19,11 +25,11 @@ const configSchema = z.object({
     password: z.string().min(1),
   }),
   jwt: z.object({
-    accessSecret: z.string().min(32, 'JWT access secret must be at least 32 characters'),
-    refreshSecret: z.string().min(32, 'JWT refresh secret must be at least 32 characters'),
-    accessExpiry: z.string().default('15m'),
-    refreshExpiry: z.string().default('7d'),
-  }),
+    accessSecret: z.string().trim().min(32, 'JWT access secret must be at least 32 characters'),
+    refreshSecret: z.string().trim().min(32, 'JWT refresh secret must be at least 32 characters'),
+    accessExpiry: expiry.default('15m'),
+    refreshExpiry: expiry.default('7d'),
+  }).refine(jwt => jwt.accessSecret !== jwt.refreshSecret, 'Use distinct signing keys'),
   logging: z.object({
     level: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
     pretty: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
@@ -57,7 +63,7 @@ const rawConfig = {
 const result = configSchema.safeParse(rawConfig);
 
 if (!result.success) {
-  const errors = result.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('\n');
+  const errors = result.error.issues.map(i => `${i.path.join('.')}: invalid setting`).join('\n');
   throw new Error(`Config validation failed:\n${errors}`);
 }
 

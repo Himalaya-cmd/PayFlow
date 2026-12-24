@@ -1,49 +1,23 @@
-/**
- * PayFlow Auth Validation Schemas
- *
- * Zod schemas for request validation.
- */
-
 import { z } from 'zod';
 
-/**
- * User registration request.
- */
+const email = z.string().trim().max(255).email().toLowerCase();
+const password = z.string().min(1).refine(value => Buffer.byteLength(value, 'utf8') <= 72,
+  'Password exceeds the bcrypt limit of 72 bytes');
+const newPassword = z.string().min(8).pipe(password);
+
 export const registerSchema = z.object({
-  body: z.object({
-    email: z.string().email('Invalid email format'),
-    password: z.string().min(8, 'Password must be at least 8 characters').max(128),
-    fullName: z.string().min(1, 'Full name is required').max(255),
-  }),
+  body: z.object({ email, password: newPassword, fullName: z.string().trim().min(1).max(255) }),
+});
+export const loginSchema = z.object({ body: z.object({ email, password }) });
+export const changePasswordSchema = z.object({
+  body: z.object({ currentPassword: password, newPassword }),
 });
 
-/**
- * User login request.
- */
-export const loginSchema = z.object({
-  body: z.object({
-    email: z.string().email('Invalid email format'),
-    password: z.string().min(1, 'Password is required'),
-  }),
-});
-
-/**
- * Token refresh request.
- */
+// Controllers can also read the HttpOnly cookie.
 export const refreshSchema = z.object({
-  body: z.object({
-    refreshToken: z.string().min(1, 'Refresh token is required'),
-  }),
+  body: z.object({ refreshToken: z.string().min(1).optional() }).default({}),
 });
-
-/**
- * Logout request (optional - for token blacklisting if implemented).
- */
-export const logoutSchema = z.object({
-  body: z.object({
-    refreshToken: z.string().optional(),
-  }),
-});
+export const logoutSchema = refreshSchema;
 
 export type RegisterInput = z.infer<typeof registerSchema>['body'];
 export type LoginInput = z.infer<typeof loginSchema>['body'];

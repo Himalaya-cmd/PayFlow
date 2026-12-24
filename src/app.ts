@@ -14,6 +14,10 @@ import transferRoutes from './modules/transfers/routes/transfer.routes.js';
 export function createApp(): Application {
   const app = express();
 
+  app.use('/api/v1/auth', (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
   app.use(express.json());
   app.use(cookieParser());
 
@@ -39,11 +43,17 @@ export function createApp(): Application {
 
   // Error handler
   app.use((err: Error, _req: Request, res: Response, _next: express.NextFunction) => {
+    if (err instanceof SyntaxError && 'type' in err && err.type === 'entity.parse.failed') {
+      return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Invalid JSON' } });
+    }
+    if ('type' in err && err.type === 'entity.too.large') {
+      return res.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request too large' } });
+    }
     if (err instanceof AppError) {
-      logger.warn({ err: err.message, code: err.code, statusCode: err.statusCode }, 'Application error');
+      logger.warn({ code: err.code, statusCode: err.statusCode }, 'Application error');
       return res.status(err.statusCode).json({ error: { code: err.code, message: err.message, ...err.metadata } });
     }
-    logger.error({ err }, 'Unhandled error');
+    logger.error( 'Unhandled error');
     res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } });
   });
 
@@ -56,8 +66,8 @@ export async function startServer(app: Application): Promise<void> {
       logger.info({ port: config.port, env: config.nodeEnv }, 'Server started');
       resolve();
     });
-    server.on('error', (err) => {
-      logger.error({ err }, 'Server error');
+    server.on('error', () => {
+      logger.error( 'Server error');
       process.exit(1);
     });
   });

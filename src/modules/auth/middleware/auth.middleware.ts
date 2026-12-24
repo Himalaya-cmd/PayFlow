@@ -6,7 +6,6 @@
 
 import type { Request, Response, NextFunction } from 'express';
 import { verifyToken } from '../../../shared/utils/crypto.js';
-import { logger } from '../../../shared/logging/index.js';
 import { AuthenticationError } from '../../../shared/errors/index.js';
 
 /**
@@ -43,9 +42,8 @@ export const authenticate = (req: Request, _res: Response, next: NextFunction): 
     };
 
     next();
-  } catch (error) {
-    logger.debug({ error: (error as Error).message }, 'Authentication failed');
-    next(error);
+  } catch {
+    next(new AuthenticationError('Invalid or expired access token'));
   }
 };
 

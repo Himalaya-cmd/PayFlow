@@ -4,9 +4,17 @@
  * HTTP request handlers for authentication endpoints.
  */
 
-import type { Request, Response, RequestHandler } from 'express';
+import type { CookieOptions, Request, Response, RequestHandler } from 'express';
+import { config } from '../../../shared/config/index.js';
 import { asyncHandler } from '../../../shared/middleware/index.js';
 import { register, login, refresh, logout, getProfile, changePassword } from '../services/auth.service.js';
+
+const cookieOptions: CookieOptions = {
+  httpOnly: true,
+  secure: config.nodeEnv === 'production',
+  sameSite: 'lax',
+};
+const refreshCookie = { ...cookieOptions, maxAge: config.jwt.refreshExpiry * 1000 };
 
 /**
  * POST /auth/register
@@ -18,12 +26,7 @@ export const registerController: RequestHandler = asyncHandler(async (req: Reque
   const result = await register(email, password, fullName);
 
   // Set refresh token as httpOnly cookie (optional, also returned in body)
-  res.cookie('refreshToken', result.tokens.refreshToken, {
-    httpOnly: true,
-    secure: process.env['NODE_ENV'] === 'production',
-    sameSite: 'lax',
-    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-  });
+  res.cookie('refreshToken', result.tokens.refreshToken, refreshCookie);
 
   res.status(201).json({
     user: result.user,
@@ -41,12 +44,7 @@ export const loginController: RequestHandler = asyncHandler(async (req: Request,
 
   const result = await login(email, password);
 
-  res.cookie('refreshToken', result.tokens.refreshToken, {
-    httpOnly: true,
-    secure: process.env['NODE_ENV'] === 'production',
-    sameSite: 'lax',
-    maxAge: 7 * 24 * 60 * 60 * 1000,
-  });
+  res.cookie('refreshToken', result.tokens.refreshToken, refreshCookie);
 
   res.json({
     user: result.user,
@@ -64,19 +62,14 @@ export const refreshController: RequestHandler = asyncHandler(async (req: Reques
   const cookies = req.cookies as Record<string, string | undefined> | undefined;
   const refreshToken = (req.body as { refreshToken?: string }).refreshToken ?? cookies?.['refreshToken'];
 
-  if (!refreshToken) {
+  if (typeof refreshToken !== 'string' || !refreshToken) {
     res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Refresh token required' } });
     return;
   }
 
   const tokens = await refresh(refreshToken);
 
-  res.cookie('refreshToken', tokens.refreshToken, {
-    httpOnly: true,
-    secure: process.env['NODE_ENV'] === 'production',
-    sameSite: 'lax',
-    maxAge: 7 * 24 * 60 * 60 * 1000,
-  });
+  res.cookie('refreshToken', tokens.refreshToken, refreshCookie);
 
   res.json({
     accessToken: tokens.accessToken,
@@ -92,13 +85,9 @@ export const logoutController: RequestHandler = asyncHandler((req: Request, res:
   const cookies = req.cookies as Record<string, string | undefined> | undefined;
   const refreshToken = (req.body as { refreshToken?: string }).refreshToken ?? cookies?.['refreshToken'];
 
-  logout(refreshToken);
+  logout(typeof refreshToken === 'string' ? refreshToken : undefined);
 
-  res.clearCookie('refreshToken', {
-    httpOnly: true,
-    secure: process.env['NODE_ENV'] === 'production',
-    sameSite: 'lax',
-  });
+  res.clearCookie('refreshToken', cookieOptions);
 
   res.json({ message: 'Logged out successfully' });
 });
@@ -135,16 +124,6 @@ export const changePasswordController: RequestHandler = asyncHandler(async (req:
   }
 
   const { currentPassword, newPassword } = req.body as { currentPassword: string; newPassword: string };
-
-  if (!currentPassword || !newPassword) {
-    res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Current and new password required' } });
-    return;
-  }
-
-  if (newPassword.length < 8) {
-    res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'New password must be at least 8 characters' } });
-    return;
-  }
 
   await changePassword(userId, currentPassword, newPassword);
 

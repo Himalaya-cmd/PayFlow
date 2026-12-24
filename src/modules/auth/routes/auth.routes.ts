@@ -12,7 +12,7 @@ import {
   changePasswordController,
 } from '../controllers/auth.controller.js';
 import { authenticate } from '../middleware/auth.middleware.js';
-import { registerSchema, loginSchema, refreshSchema, logoutSchema } from '../validation/auth.schema.js';
+import { registerSchema, loginSchema, refreshSchema, logoutSchema, changePasswordSchema } from '../validation/auth.schema.js';
 import { validate } from '../../../shared/middleware/validate.js';
 
 const router = Router();
@@ -162,6 +162,6 @@ router.get('/profile', authenticate, profileController);
  *         description: Invalid current password
  */
 // eslint-disable-next-line @typescript-eslint/no-misused-promises
-router.post('/change-password', authenticate, changePasswordController);
+router.post('/change-password', authenticate, validate(changePasswordSchema), changePasswordController);
 
 export default router;

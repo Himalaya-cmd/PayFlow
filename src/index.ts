@@ -17,8 +17,8 @@ async function main(): Promise<void> {
 
     process.on('SIGTERM', () => void shutdown('SIGTERM'));
     process.on('SIGINT', () => void shutdown('SIGINT'));
-  } catch (err) {
-    logger.fatal({ err }, 'Failed to start');
+  } catch {
+    logger.fatal( 'Failed to start');
     process.exit(1);
   }
 }
