@@ -18,7 +18,7 @@ export const transferSchema = z.object({
   body: z.object({
     idempotencyKey: z.string().min(1).max(255, 'Idempotency key must be 1-255 characters'),
     toWalletId: z.string().uuid('Invalid destination wallet ID'),
-    amountPaise: z.number().int().positive('Amount must be a positive integer in paise'),
+    amountPaise: z.number().safe().int().positive('Amount must be a positive integer in paise'),
     description: z.string().max(500, 'Description too long').optional(),
   }),
 });

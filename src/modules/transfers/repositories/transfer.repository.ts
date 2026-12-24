@@ -13,7 +13,7 @@ export interface TransactionRecord {
   idempotency_key: string;
   source_wallet_id: string | null;
   destination_wallet_id: string | null;
-  amount: number; // BIGINT in paise
+  amount: string; // BIGINT in paise
   status: 'pending' | 'completed' | 'failed';
   type: 'transfer' | 'deposit' | 'withdrawal';
   description: string | null;
@@ -26,8 +26,8 @@ export interface LedgerEntryRecord {
   transaction_id: string;
   wallet_id: string;
   entry_type: 'debit' | 'credit';
-  amount: number; // BIGINT in paise
-  balance_after: number; // BIGINT in paise
+  amount: string; // BIGINT in paise
+  balance_after: string; // BIGINT in paise
   created_at: Date;
 }
 
@@ -78,7 +78,7 @@ export async function createTransaction(
 
   const transaction = result.rows[0];
   if (!transaction) throw new Error('Transaction creation failed');
-  logger.debug({ transactionId: transaction.id, idempotencyKey: input.idempotencyKey }, 'Transaction created (pending)');
+  logger.debug({ transactionId: transaction.id }, 'Transaction created (pending)');
   return transaction;
 }
 
@@ -180,7 +180,7 @@ export async function getLedgerEntriesByTransaction(
     [transactionId]
   );
 
-  return result.rows as LedgerEntryRecord[];
+  return result.rows;
 }
 
 /**
@@ -204,7 +204,7 @@ export async function getLedgerEntriesByWallet(
     [walletId, limit, offset]
   );
 
-  return result.rows as LedgerEntryRecord[];
+  return result.rows;
 }
 
 /**

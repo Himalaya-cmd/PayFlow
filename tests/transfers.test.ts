@@ -1,14 +1,14 @@
+import { randomUUID } from 'node:crypto';
 /**
  * PayFlow Transfer Integration Tests
  *
  * Tests for wallet-to-wallet transfers with double-entry ledger.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import {
-  closePool,
   query,
 } from '../src/shared/database/index.js';
 import { hashPassword } from '../src/shared/utils/crypto.js';
@@ -23,12 +23,11 @@ let walletBId: string;
 // Test setup: initialize database and create test users/wallets
 beforeAll(async () => {
 
-
-
   app = createApp();
 
   // Create test users directly in database
-  const passwordHash = await hashPassword('Test@123');
+  const password = randomUUID();
+  const passwordHash = await hashPassword(password);
 
   const userA = await query<{ id: string }>(
     `INSERT INTO users (email, password_hash, full_name)
@@ -70,24 +69,15 @@ beforeAll(async () => {
   // Login as user A to get auth token
   const loginRes = await request(app)
     .post('/api/v1/auth/login')
-    .send({ email: 'usera@test.com', password: 'Test@123' });
+    .send({ email: 'usera@test.com', password });
 
   authToken = loginRes.body.accessToken;
-});
-
-afterAll(async () => {
-  // Clean up test data
-  // Note: ledger_entries are immutable and reference wallets, so we can't delete wallets
-  // Just close the pool - the test database will be cleaned up on next run
-  await closePool();
 });
 
 beforeEach(async () => {
   // Reset wallet balances before each test
   await query(`UPDATE wallets SET balance = 100000 WHERE id = $1`, [walletAId]);
   await query(`UPDATE wallets SET balance = 50000 WHERE id = $1`, [walletBId]);
-  // Note: We don't delete transactions/ledger_entries because they're immutable
-  // Tests use unique idempotency keys to avoid conflicts
 });
 
 describe('POST /api/v1/transfers', () => {
@@ -114,7 +104,7 @@ describe('POST /api/v1/transfers', () => {
     expect(res.body.toWallet.balanceAfterPaise).toBe(60000); // 50000 + 10000
   });
 
-  it('should return 400 for insufficient funds', async () => {
+  it('should return 422 for insufficient funds', async () => {
     const idempotencyKey = `test-insufficient-${Date.now()}-${Math.random()}`;
 
     const res = await request(app)
@@ -127,7 +117,7 @@ describe('POST /api/v1/transfers', () => {
         description: 'Should fail',
       });
 
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
     expect(res.body.error.code).toBe('BUSINESS_RULE_VIOLATION');
     expect(res.body.error.message).toContain('Insufficient funds');
   }, 10000);
@@ -144,7 +134,7 @@ describe('POST /api/v1/transfers', () => {
         amountPaise: 10000,
       });
 
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
     expect(res.body.error.code).toBe('BUSINESS_RULE_VIOLATION');
     expect(res.body.error.message).toContain('same wallet');
   }, 10000);
@@ -180,10 +170,10 @@ describe('POST /api/v1/transfers', () => {
     expect(res2.body.status).toBe('completed');
 
     // Wallet balances should only be affected once
-    const walletA = await query<{ balance: number }>(`SELECT balance FROM wallets WHERE id = $1`, [walletAId]);
-    const walletB = await query<{ balance: number }>(`SELECT balance FROM wallets WHERE id = $1`, [walletBId]);
-    expect(walletA.rows[0].balance).toBe(95000); // 100000 - 5000 (only once)
-    expect(walletB.rows[0].balance).toBe(55000); // 50000 + 5000 (only once)
+    const walletA = await query<{ balance: string }>(`SELECT balance FROM wallets WHERE id = $1`, [walletAId]);
+    const walletB = await query<{ balance: string }>(`SELECT balance FROM wallets WHERE id = $1`, [walletBId]);
+    expect(walletA.rows[0].balance).toBe('95000'); // 100000 - 5000 (only once)
+    expect(walletB.rows[0].balance).toBe('55000'); // 50000 + 5000 (only once)
   });
 
   it('should reject duplicate idempotency key with different parameters', async () => {
@@ -313,8 +303,8 @@ describe('POST /api/v1/transfers', () => {
       });
 
     // Get final wallet balances
-    const walletA = await query<{ balance: number }>(`SELECT balance FROM wallets WHERE id = $1`, [walletAId]);
-    const walletB = await query<{ balance: number }>(`SELECT balance FROM wallets WHERE id = $1`, [walletBId]);
+    const walletA = await query<{ balance: string }>(`SELECT balance FROM wallets WHERE id = $1`, [walletAId]);
+    const walletB = await query<{ balance: string }>(`SELECT balance FROM wallets WHERE id = $1`, [walletBId]);
 
     // Get latest ledger entries for each wallet
     const ledgerA = await query<{ balance_after: number }>(

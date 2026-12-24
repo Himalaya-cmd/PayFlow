@@ -77,12 +77,12 @@ export async function executeTransfer(input: TransferInput): Promise<TransferRes
       if (
         existingTx.source_wallet_id !== input.fromWalletId ||
         existingTx.destination_wallet_id !== input.toWalletId ||
-        existingTx.amount !== input.amountPaise
+        BigInt(existingTx.amount) !== BigInt(input.amountPaise)
       ) {
         throw new IdempotencyError(input.idempotencyKey);
       }
       // Return existing transaction result
-      logger.info({ idempotencyKey: input.idempotencyKey, transactionId: existingTx.id }, 'Idempotent transfer request');
+      logger.info({ transactionId: existingTx.id }, 'Idempotent transfer request');
       return {
         transactionId: existingTx.id,
         status: existingTx.status,
@@ -96,8 +96,8 @@ export async function executeTransfer(input: TransferInput): Promise<TransferRes
     await lockWalletsForTransfer(client, input.fromWalletId, input.toWalletId);
 
     // Step 3: Get current wallet balances (after locks acquired)
-    const fromWallet = await getWalletById(input.fromWalletId);
-    const toWallet = await getWalletById(input.toWalletId);
+    const fromWallet = await getWalletById(input.fromWalletId, client);
+    const toWallet = await getWalletById(input.toWalletId, client);
 
     if (!fromWallet) {
       throw new NotFoundError('Source wallet not found');
@@ -124,75 +124,58 @@ export async function executeTransfer(input: TransferInput): Promise<TransferRes
       description: input.description,
     });
 
-    try {
-      // Step 6: Debit source wallet
-      const fromWalletAfterDebit = await updateBalance(client, input.fromWalletId, -input.amountPaise);
-      const fromBalanceAfter = fromWalletAfterDebit.balance;
+    // Step 6: Debit source wallet
+    const fromWalletAfterDebit = await updateBalance(client, input.fromWalletId, -input.amountPaise);
+    const fromBalanceAfter = fromWalletAfterDebit.balance;
 
-      // Create debit ledger entry
-      await createLedgerEntry(client, {
-        transactionId: transaction.id,
-        walletId: input.fromWalletId,
-        entryType: 'debit',
-        amount: input.amountPaise,
+    // Create debit ledger entry
+    await createLedgerEntry(client, {
+      transactionId: transaction.id,
+      walletId: input.fromWalletId,
+      entryType: 'debit',
+      amount: input.amountPaise,
+      balanceAfter: fromBalanceAfter,
+    });
+
+    // Step 7: Credit destination wallet
+    const toWalletAfterCredit = await updateBalance(client, input.toWalletId, input.amountPaise);
+    const toBalanceAfter = toWalletAfterCredit.balance;
+
+    // Create credit ledger entry
+    await createLedgerEntry(client, {
+      transactionId: transaction.id,
+      walletId: input.toWalletId,
+      entryType: 'credit',
+      amount: input.amountPaise,
+      balanceAfter: toBalanceAfter,
+    });
+
+    // Step 8: Mark transaction COMPLETED
+    await updateTransactionStatus(client, transaction.id, 'completed');
+
+    return {
+      transactionId: transaction.id,
+      status: 'completed',
+      fromWallet: {
+        id: input.fromWalletId,
+        balanceBefore: fromBalanceBefore,
         balanceAfter: fromBalanceAfter,
-      });
-
-      // Step 7: Credit destination wallet
-      const toWalletAfterCredit = await updateBalance(client, input.toWalletId, input.amountPaise);
-      const toBalanceAfter = toWalletAfterCredit.balance;
-
-      // Create credit ledger entry
-      await createLedgerEntry(client, {
-        transactionId: transaction.id,
-        walletId: input.toWalletId,
-        entryType: 'credit',
-        amount: input.amountPaise,
+      },
+      toWallet: {
+        id: input.toWalletId,
+        balanceBefore: toBalanceBefore,
         balanceAfter: toBalanceAfter,
-      });
-
-      // Step 8: Mark transaction COMPLETED
-      await updateTransactionStatus(client, transaction.id, 'completed');
-
-      logger.info(
-        {
-          transactionId: transaction.id,
-          fromWalletId: input.fromWalletId,
-          toWalletId: input.toWalletId,
-          amountPaise: input.amountPaise,
-        },
-        'Transfer completed successfully'
-      );
-
-      return {
-        transactionId: transaction.id,
-        status: 'completed',
-        fromWallet: {
-          id: input.fromWalletId,
-          balanceBefore: fromBalanceBefore,
-          balanceAfter: fromBalanceAfter,
-        },
-        toWallet: {
-          id: input.toWalletId,
-          balanceBefore: toBalanceBefore,
-          balanceAfter: toBalanceAfter,
-        },
-        amountPaise: input.amountPaise,
-      };
-    } catch (error) {
-      // If any step fails, mark transaction as FAILED
-      await updateTransactionStatus(client, transaction.id, 'failed');
-      logger.error({ transactionId: transaction.id, error }, 'Transfer failed, transaction marked failed');
-      throw error;
-    }
+      },
+      amountPaise: input.amountPaise,
+    };
   });
 }
 
 /**
  * Get transfer/transaction by ID with ledger entries.
  */
-export async function getTransferById(transactionId: string) {
+export function getTransferById(_transactionId: string): Promise<null> {
   // This would fetch transaction + ledger entries
   // Implementation can be added when needed for transaction history
-  return null;
+  return Promise.resolve(null);
 }

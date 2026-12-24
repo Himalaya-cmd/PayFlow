@@ -6,8 +6,9 @@
 
 import type { Request, Response } from 'express';
 import { executeTransfer } from '../services/transfer.service.js';
-import { logger } from '../../../shared/logging/index.js';
-import { ValidationError, NotFoundError } from '../../../shared/errors/index.js';
+import type { TransferInput } from '../validation/transfer.schema.js';
+import { formatPaise } from '../../wallets/services/wallet.service.js';
+import { ValidationError } from '../../../shared/errors/index.js';
 
 /**
  * POST /api/v1/transfers
@@ -41,7 +42,7 @@ export async function createTransferController(req: Request, res: Response): Pro
   const { getOrCreateWallet } = await import('../../wallets/services/wallet.service.js');
   const wallet = await getOrCreateWallet(userId);
 
-  const { idempotencyKey, toWalletId, amountPaise, description } = req.body;
+  const { idempotencyKey, toWalletId, amountPaise, description } = req.body as TransferInput;
 
   // Execute transfer
   const result = await executeTransfer({
@@ -61,18 +62,18 @@ export async function createTransferController(req: Request, res: Response): Pro
       id: result.fromWallet.id,
       balanceBeforePaise: Number(result.fromWallet.balanceBefore),
       balanceAfterPaise: Number(result.fromWallet.balanceAfter),
-      balanceBefore: formatPaiseToRupees(result.fromWallet.balanceBefore),
-      balanceAfter: formatPaiseToRupees(result.fromWallet.balanceAfter),
+      balanceBefore: formatPaise(result.fromWallet.balanceBefore),
+      balanceAfter: formatPaise(result.fromWallet.balanceAfter),
     },
     toWallet: {
       id: result.toWallet.id,
       balanceBeforePaise: Number(result.toWallet.balanceBefore),
       balanceAfterPaise: Number(result.toWallet.balanceAfter),
-      balanceBefore: formatPaiseToRupees(result.toWallet.balanceBefore),
-      balanceAfter: formatPaiseToRupees(result.toWallet.balanceAfter),
+      balanceBefore: formatPaise(result.toWallet.balanceBefore),
+      balanceAfter: formatPaise(result.toWallet.balanceAfter),
     },
     amountPaise: Number(result.amountPaise),
-    amount: formatPaiseToRupees(result.amountPaise),
+    amount: formatPaise(result.amountPaise),
   });
 }
 
@@ -80,8 +81,8 @@ export async function createTransferController(req: Request, res: Response): Pro
  * GET /api/v1/transfers/:transactionId
  * Get transfer status and details.
  */
-export async function getTransferController(req: Request, res: Response): Promise<void> {
-  const { transactionId } = req.params;
+export function getTransferController(_req: Request, res: Response): void {
+
 
   // This would fetch transaction + ledger entries
   // For now, return a placeholder - full implementation can be added later
@@ -92,7 +93,7 @@ export async function getTransferController(req: Request, res: Response): Promis
  * GET /api/v1/transfers
  * List transfers for authenticated user's wallet.
  */
-export async function listTransfersController(req: Request, res: Response): Promise<void> {
+export function listTransfersController(req: Request, res: Response): void {
   const userId = req.user?.id;
   if (!userId) {
     throw new ValidationError('User not authenticated');
@@ -101,12 +102,4 @@ export async function listTransfersController(req: Request, res: Response): Prom
   // This would fetch user's transactions
   // For now, return a placeholder - full implementation can be added later
   res.status(501).json({ error: 'Not implemented yet' });
-}
-
-/**
- * Helper: Convert paise to rupees string (e.g., 10000 -> "100.00")
- */
-function formatPaiseToRupees(paise: number): string {
-  const rupees = (paise / 100).toFixed(2);
-  return rupees;
 }

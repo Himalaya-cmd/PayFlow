@@ -81,7 +81,7 @@ router.post('/', authenticate, validate(transferSchema), asyncHandler(createTran
  *         description: Transfer not found
  */
 // eslint-disable-next-line @typescript-eslint/no-misused-promises
-router.get('/:transactionId', authenticate, async (req, res) => {
+router.get('/:transactionId', authenticate, (_req, res) => {
   res.status(501).json({ error: 'Not implemented yet' });
 });
 
@@ -99,7 +99,7 @@ router.get('/:transactionId', authenticate, async (req, res) => {
  *         description: Not authenticated
  */
 // eslint-disable-next-line @typescript-eslint/no-misused-promises
-router.get('/', authenticate, async (req, res) => {
+router.get('/', authenticate, (_req, res) => {
   res.status(501).json({ error: 'Not implemented yet' });
 });
 
