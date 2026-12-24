@@ -39,8 +39,8 @@ export async function createTransferController(req: Request, res: Response): Pro
   }
 
   // Get the authenticated user's wallet
-  const { getOrCreateWallet } = await import('../../wallets/services/wallet.service.js');
-  const wallet = await getOrCreateWallet(userId);
+  const { getWallet } = await import('../../wallets/services/wallet.service.js');
+  const wallet = await getWallet(userId);
 
   const { idempotencyKey, toWalletId, amountPaise, description } = req.body as TransferInput;
 

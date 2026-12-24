@@ -65,7 +65,7 @@ export async function register(
     throw error;
   });
 
-  const tokens = generateTokens(user.id, user.email);
+  const tokens = generateTokens(user.id, user.email, user.token_version);
 
   logger.info({ userId: user.id }, 'User registered');
 
@@ -93,7 +93,7 @@ export async function login(email: string, password: string): Promise<LoginResul
     throw new AuthenticationError('Invalid credentials');
   }
 
-  const tokens = generateTokens(user.id, user.email);
+  const tokens = generateTokens(user.id, user.email, user.token_version);
 
   logger.info({ userId: user.id }, 'User logged in');
 
@@ -120,11 +120,11 @@ export async function refresh(refreshToken: string): Promise<AuthTokens> {
 
   // Verify user still exists
   const user = await findUserById(payload.sub);
-  if (!user) {
-    throw new AuthenticationError('User not found');
+  if (!user || user.token_version !== payload.version) {
+    throw new AuthenticationError('Invalid or expired refresh token');
   }
 
-  const tokens = generateTokens(user.id, user.email);
+  const tokens = generateTokens(user.id, user.email, user.token_version);
 
   logger.debug({ userId: user.id }, 'Token refreshed');
 
@@ -148,10 +148,10 @@ export function logout(refreshToken?: string): void {
 /**
  * Generate access and refresh tokens.
  */
-function generateTokens(userId: string, email: string): AuthTokens {
+function generateTokens(userId: string, email: string, version: number): AuthTokens {
   return {
-    accessToken: generateAccessToken(userId, email),
-    refreshToken: generateRefreshToken(userId, email),
+    accessToken: generateAccessToken(userId, email, version),
+    refreshToken: generateRefreshToken(userId, email, version),
   };
 }
 
@@ -184,9 +184,8 @@ export async function changePassword(userId: string, currentPassword: string, ne
   }
 
   const newPasswordHash = await hashPassword(newPassword);
-  await withTransaction(async (client) => {
-    await updatePasswordHash(client, userId, newPasswordHash);
-  });
+  const changed = await updatePasswordHash(userId, user.password_hash, newPasswordHash);
+  if (!changed) throw new AuthenticationError('Credentials have changed. Sign in again');
 
   logger.info({ userId }, 'Password changed');
 }

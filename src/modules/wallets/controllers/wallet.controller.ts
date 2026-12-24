@@ -6,7 +6,7 @@
 
 import type { Request, Response, RequestHandler } from 'express';
 import { asyncHandler } from '../../../shared/middleware/index.js';
-import { getOrCreateWallet, getWallet, formatBalance } from '../services/wallet.service.js';
+import { getWallet, formatBalance } from '../services/wallet.service.js';
 
 /**
  * GET /wallet
@@ -19,7 +19,7 @@ export const getWalletController: RequestHandler = asyncHandler(async (req: Requ
     return;
   }
 
-  const wallet = await getOrCreateWallet(userId);
+  const wallet = await getWallet(userId);
 
   res.json({
     wallet: {
@@ -46,7 +46,7 @@ export const getWalletByIdController: RequestHandler = asyncHandler(async (req: 
     res.status(401).json({ error: { code: 'AUTHENTICATION_ERROR', message: 'Not authenticated' } });
     return;
   }
-  const wallet = await getWallet(walletId, req.user.id);
+  const wallet = await getWallet(req.user.id, walletId);
   res.json({
     wallet: {
       id: wallet.id,

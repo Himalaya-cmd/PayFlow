@@ -4,7 +4,7 @@
  * Business logic for wallet operations.
  */
 
-import { getWalletByUserId, getWalletById, getBalance } from '../repositories/wallet.repository.js';
+import { getWalletByUserId } from '../repositories/wallet.repository.js';
 import { NotFoundError } from '../../../shared/errors/index.js';
 
 export interface WalletInfo {
@@ -14,33 +14,9 @@ export interface WalletInfo {
   currency: string;
 }
 
-/**
- * Get wallet for a user (creates if doesn't exist).
- */
-export async function getOrCreateWallet(userId: string): Promise<WalletInfo> {
-  let wallet = await getWalletByUserId(userId);
-
+export async function getWallet(userId: string, walletId?: string): Promise<WalletInfo> {
+  const wallet = await getWalletByUserId(userId, walletId);
   if (!wallet) {
-    // This should not happen if wallet is created during registration
-    // But we handle it gracefully
-    const { createWallet } = await import('../repositories/wallet.repository.js');
-    wallet = await createWallet(null, { userId });
-  }
-
-  return {
-    id: wallet.id,
-    userId: wallet.user_id,
-    balance: wallet.balance,
-    currency: wallet.currency,
-  };
-}
-
-/**
- * Get wallet by wallet ID.
- */
-export async function getWallet(walletId: string, userId: string): Promise<WalletInfo> {
-  const wallet = await getWalletById(walletId);
-  if (!wallet || wallet.user_id !== userId) {
     throw new NotFoundError('Wallet');
   }
 
@@ -50,17 +26,6 @@ export async function getWallet(walletId: string, userId: string): Promise<Walle
     balance: wallet.balance,
     currency: wallet.currency,
   };
-}
-
-/**
- * Get wallet balance.
- */
-export async function getWalletBalance(walletId: string): Promise<number> {
-  const balance = await getBalance(walletId);
-  if (balance === null) {
-    throw new NotFoundError('Wallet');
-  }
-  return balance;
 }
 
 /**

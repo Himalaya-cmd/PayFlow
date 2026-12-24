@@ -127,5 +127,6 @@ export const changePasswordController: RequestHandler = asyncHandler(async (req:
 
   await changePassword(userId, currentPassword, newPassword);
 
+  res.clearCookie('refreshToken', cookieOptions);
   res.json({ message: 'Password changed successfully' });
 });

@@ -42,7 +42,8 @@ export interface JwtPayload {
   email: string;
   type: 'access' | 'refresh';
   iat?: number;
-  exp?: number;
+  exp: number;
+  version: number;
 }
 
 /**
@@ -51,9 +52,9 @@ export interface JwtPayload {
  * @param email - User email
  * @returns Signed JWT string
  */
-export function generateAccessToken(userId: string, email: string): string {
+export function generateAccessToken(userId: string, email: string, version: number): string {
   return jwt.sign(
-    { sub: userId, email, type: 'access' },
+    { sub: userId, email, version, type: 'access' },
     config.jwt.accessSecret,
     { expiresIn: config.jwt.accessExpiry }
   );
@@ -65,9 +66,9 @@ export function generateAccessToken(userId: string, email: string): string {
  * @param email - User email
  * @returns Signed JWT string
  */
-export function generateRefreshToken(userId: string, email: string): string {
+export function generateRefreshToken(userId: string, email: string, version: number): string {
   return jwt.sign(
-    { sub: userId, email, type: 'refresh' },
+    { sub: userId, email, version, type: 'refresh' },
     config.jwt.refreshSecret,
     { expiresIn: config.jwt.refreshExpiry }
   );
@@ -88,6 +89,7 @@ export function verifyToken(token: string, type: 'access' | 'refresh'): JwtPaylo
     sub: z.string().uuid(),
     email: z.string().email(),
     type: z.enum(['access', 'refresh']),
+    version: z.number().int().nonnegative().max(2147483647),
     exp: z.number().int(),
     iat: z.number().int().optional(),
   }).parse(decoded);

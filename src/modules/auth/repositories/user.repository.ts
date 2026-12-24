@@ -12,6 +12,7 @@ export interface UserRecord {
   id: string;
   email: string;
   password_hash: string;
+  token_version: number;
   full_name: string;
   created_at: Date;
   updated_at: Date;
@@ -37,7 +38,7 @@ export async function createUser(
   const result = await queryFn<UserRecord>(
     `INSERT INTO users (email, password_hash, full_name)
      VALUES ($1, $2, $3)
-     RETURNING id, email, password_hash, full_name, created_at, updated_at`,
+     RETURNING id, email, password_hash, token_version, full_name, created_at, updated_at`,
     [input.email, input.passwordHash, input.fullName]
   );
 
@@ -52,7 +53,7 @@ export async function createUser(
  */
 export async function findUserByEmail(email: string): Promise<UserRecord | null> {
   const result = await query<UserRecord>(
-    `SELECT id, email, password_hash, full_name, created_at, updated_at
+    `SELECT id, email, password_hash, token_version, full_name, created_at, updated_at
      FROM users
      WHERE lower(email) = $1`,
     [email]
@@ -66,7 +67,7 @@ export async function findUserByEmail(email: string): Promise<UserRecord | null>
  */
 export async function findUserById(id: string): Promise<UserRecord | null> {
   const result = await query<UserRecord>(
-    `SELECT id, email, password_hash, full_name, created_at, updated_at
+    `SELECT id, email, password_hash, token_version, full_name, created_at, updated_at
      FROM users
      WHERE id = $1`,
     [id]
@@ -75,22 +76,20 @@ export async function findUserById(id: string): Promise<UserRecord | null> {
   return result.rows[0] ?? null;
 }
 
-/**
- * Update user's password hash.
- */
 export async function updatePasswordHash(
-  client: PoolClient | null,
   userId: string,
+  expectedHash: string,
   newPasswordHash: string
-): Promise<void> {
-  const queryFn = client
-    ? (text: string, params?: unknown[]) => queryWithClient(client, text, params)
-    : query;
-
-  await queryFn(
-    `UPDATE users SET password_hash = $1 WHERE id = $2`,
-    [newPasswordHash, userId]
+): Promise<boolean> {
+  const result = await query(
+    `UPDATE users SET password_hash = $1, token_version = token_version + 1
+     WHERE id = $2 AND password_hash = $3`,
+    [newPasswordHash, userId, expectedHash]
   );
+  return result.rowCount === 1;
+}
 
-  logger.debug({ userId }, 'Password hash updated');
+export async function hasCurrentVersion(id: string, version: number): Promise<boolean> {
+  const result = await query('SELECT 1 FROM users WHERE id = $1 AND token_version = $2', [id, version]);
+  return result.rowCount === 1;
 }

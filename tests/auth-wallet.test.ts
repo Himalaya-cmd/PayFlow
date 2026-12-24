@@ -86,7 +86,7 @@ it('requires access credentials', async () => {
 });
 
 it('rejects invalid, expired, incomplete and wrong-purpose tokens', async () => {
-  const claims = {sub:userId,email:account.email,type:'access'};
+  const claims = {version:0,sub:userId,email:account.email,type:'access'};
   const expired = jwt.sign(claims,config.jwt.accessSecret,{expiresIn:-1});
   const incomplete = jwt.sign(claims,config.jwt.accessSecret);
   for (const token of ['invalid',expired,incomplete,refresh]) {
@@ -106,8 +106,20 @@ it('validates a password change and verifies the replacement', async () => {
   const change = () => request(app).post(auth + '/change-password').auth(access,{type:'bearer'});
   await change().send({currentPassword:password,newPassword:12345678}).expect(400);
   const newPassword = randomUUID();
-  await change().send({currentPassword:password,newPassword}).expect(200);
-  await request(app).post(auth + '/login').send({email:account.email,password:newPassword}).expect(200);
+  const competing = randomUUID();
+  const attempts = await Promise.all([newPassword, competing].map(value =>
+    change().send({ currentPassword: password, newPassword: value })));
+  expect(attempts.map(r => r.status).sort()).toEqual([200, 401]);
+  await request(app).get(wallet).auth(access, {type:'bearer'}).expect(401);
+  await request(app).post(auth + '/refresh').send({refreshToken:refresh}).expect(401);
+  await request(app).post(auth + '/login').send({email:account.email,password}).expect(401);
+  const winner = attempts[0].status === 200 ? newPassword : competing;
+  const loser = winner === competing ? newPassword : competing;
+  await request(app).post(auth + '/login').send({email:account.email,password:loser}).expect(401);
+  const login = await request(app).post(auth + '/login').send({email:account.email,password:winner}).expect(200);
+  await request(app).get(wallet).auth(login.body.accessToken,{type:'bearer'}).expect(200);
+  await request(app).post(auth + '/refresh').send({refreshToken:login.body.refreshToken}).expect(200);
+  expect((await query('SELECT token_version FROM users WHERE id=$1',[userId])).rows[0].token_version).toBe(1);
 });
 
 it('rolls back the user when PostgreSQL refuses wallet creation', async () => {
@@ -126,7 +138,9 @@ it('preserves mixed-case legacy accounts and rejects a conflicting insert', asyn
   const email = 'Legacy@example.org';
   const hash = await bcrypt.hash(password, 12);
   await query('INSERT INTO users (full_name,email,password_hash) VALUES ($1,$2,$3)', ['Legacy',email,hash]);
-  await request(app).post(auth + '/login').send({email,password}).expect(200);
+  const login = await request(app).post(auth + '/login').send({email,password}).expect(200);
+  await request(app).get(wallet).auth(login.body.accessToken,{type:'bearer'}).expect(404);
+  expect((await query('SELECT id FROM wallets WHERE user_id=$1',[login.body.user.id])).rowCount).toBe(0);
   await request(app).post(auth + '/register').send({...account,email:email.toLowerCase()}).expect(409);
 });
 

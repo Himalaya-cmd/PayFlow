@@ -76,12 +76,12 @@ export async function createWallet(
 /**
  * Get wallet by user ID.
  */
-export async function getWalletByUserId(userId: string): Promise<Wallet | null> {
+export async function getWalletByUserId(userId: string, walletId?: string): Promise<Wallet | null> {
   const result = await query<WalletRecord>(
     `SELECT id, user_id, balance, currency, created_at, updated_at
      FROM wallets
-     WHERE user_id = $1`,
-    [userId]
+     WHERE user_id = $1 AND ($2::uuid IS NULL OR id = $2)`,
+    [userId, walletId ?? null]
   );
 
   return result.rows[0] ? toWallet(result.rows[0]) : null;
@@ -125,16 +125,4 @@ export async function updateBalance(
   if (!wallet) throw new Error('Wallet update failed');
   logger.debug({ walletId, amountDelta, newBalance: wallet.balance }, 'Wallet balance updated');
   return toWallet(wallet);
-}
-
-/**
- * Get wallet balance for display (returns paise as number).
- */
-export async function getBalance(walletId: string): Promise<number | null> {
-  const result = await query<{ balance: string }>(
-    `SELECT balance FROM wallets WHERE id = $1`,
-    [walletId]
-  );
-
-  return result.rows[0] ? parseBalance(result.rows[0].balance) : null;
 }

@@ -4,7 +4,9 @@
  * JWT verification and user attachment to request.
  */
 
-import type { Request, Response, NextFunction } from 'express';
+import type { Request } from 'express';
+import { asyncHandler } from '../../../shared/middleware/asyncHandler.js';
+import { hasCurrentVersion } from '../repositories/user.repository.js';
 import { verifyToken } from '../../../shared/utils/crypto.js';
 import { AuthenticationError } from '../../../shared/errors/index.js';
 
@@ -23,46 +25,27 @@ function extractToken(req: Request): string | null {
   return cookies?.['accessToken'] ?? null;
 }
 
-/**
- * Authentication middleware - verifies access token and attaches user to request.
- */
-export const authenticate = (req: Request, _res: Response, next: NextFunction): void => {
+async function identify(req: Request): Promise<void> {
+  const token = extractToken(req);
+  if (!token) return;
+  let payload;
   try {
-    const token = extractToken(req);
-    if (!token) {
-      throw new AuthenticationError('Access token required');
-    }
-
-    const payload = verifyToken(token, 'access');
-
-    // Attach user info to request
-    req.user = {
-      id: payload.sub,
-      email: payload.email,
-    };
-
-    next();
+    payload = verifyToken(token, 'access');
   } catch {
-    next(new AuthenticationError('Invalid or expired access token'));
+    return;
   }
-};
+  if (await hasCurrentVersion(payload.sub, payload.version)) {
+    req.user = { id: payload.sub, email: payload.email };
+  }
+}
 
-/**
- * Optional authentication - attaches user if token present, continues if not.
- */
-export const optionalAuth = (req: Request, _res: Response, next: NextFunction): void => {
-  try {
-    const token = extractToken(req);
-    if (token) {
-      const payload = verifyToken(token, 'access');
-      req.user = {
-        id: payload.sub,
-        email: payload.email,
-      };
-    }
-    next();
-  } catch {
-    // Ignore invalid tokens for optional auth
-    next();
-  }
-};
+export const authenticate = asyncHandler(async (req, _res, next) => {
+  await identify(req);
+  if (!req.user) throw new AuthenticationError('Invalid or expired access token');
+  next();
+});
+
+export const optionalAuth = asyncHandler(async (req, _res, next) => {
+  await identify(req);
+  next();
+});
