@@ -88,9 +88,6 @@ async function applyMigration(version: string, name: string, sql: string): Promi
 export async function runMigrations(migrationsDir?: string): Promise<void> {
   const dir = migrationsDir || MIGRATIONS_DIR;
 
-
-  // Initialize pool if not already done
-
   // Ensure tracking table exists
   await ensureMigrationsTable();
 

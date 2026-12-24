@@ -1,8 +1,8 @@
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { getMigrationStatus, query, runMigrations, withSavepoint, withTransaction } from '../src/shared/database/index.js';
+import { getPool, getMigrationStatus, query, runMigrations, withSavepoint, withTransaction } from '../src/shared/database/index.js';
 
 it('rolls back both failed DDL and migration tracking, then permits retry', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'payflow-'));
@@ -45,4 +45,16 @@ it('enforces wallet ownership, balance, transaction updates and immutable histor
     await expect(failure('UPDATE ledger_entries SET amount=2 WHERE id=$1',entry.rows[0].id)).rejects.toThrow(/immutable/);
     await expect(failure('DELETE FROM ledger_entries WHERE id=$1',entry.rows[0].id)).rejects.toThrow(/immutable/);
   });
+});
+
+it('discards the connection and preserves the cause if rollback fails', async () => {
+  const pool = getPool();
+  const failure = new Error('callback failed');
+  await expect(withTransaction(async client => {
+    // Only the next query (ROLLBACK) fails. The client must be removed.
+    vi.spyOn(client, 'query').mockRejectedValueOnce(new Error('rollback failed'));
+    throw failure;
+  })).rejects.toBe(failure);
+  expect(pool.totalCount).toBe(0);
+  expect((await query('SELECT 1')).rowCount).toBe(1);
 });

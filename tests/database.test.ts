@@ -9,14 +9,9 @@ import {
   getPool,
   query,
   healthCheck,
-  closePool,
   withTransaction,
   runMigrations,
 } from '../src/shared/database/index.js';
-
-afterAll(async () => {
-  await closePool();
-});
 
 describe('Database Connection Pool', () => {
   it('healthCheck returns true when database is reachable', async () => {
@@ -84,7 +79,7 @@ describe('Transaction Helper - withTransaction', () => {
     expect(result.rows).toHaveLength(0);
   });
 
-  it('preserves original error even if rollback fails', async () => {
+  it('preserves the original callback error after rollback', async () => {
     // This test verifies error preservation behavior
     // We can't easily force a rollback failure, but we can verify
     // the error thrown is the original one
@@ -114,9 +109,7 @@ describe('Transaction Helper - withTransaction', () => {
       // Expected
     }
 
-    // Pool should have same or more idle connections (client released)
-    // Note: pool behavior may vary, but client should be released
-    expect(pool.idleCount).toBe(pool.totalCount);
+      expect(pool.idleCount).toBe(pool.totalCount);
   });
 
   it('handles nested operations within transaction', async () => {

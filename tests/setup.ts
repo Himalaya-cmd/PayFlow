@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { Client } from 'pg';
-import { afterAll } from 'vitest';
+import { afterAll, vi } from 'vitest';
 
 const env = process.env;
 const name = 'payflow_test_' + randomUUID().replaceAll('-', '');
@@ -21,20 +21,36 @@ try {
   throw error;
 }
 
-env['NODE_ENV'] = 'test';
-env['DB_NAME'] = name;
-env['JWT_ACCESS_SECRET'] = randomBytes(32).toString('hex');
-env['JWT_REFRESH_SECRET'] = randomBytes(32).toString('hex');
-env['LOG_LEVEL'] = 'fatal';
-env['LOG_PRETTY'] = 'false';
+vi.stubEnv('NODE_ENV', 'test');
+vi.stubEnv('DB_NAME', name);
+vi.stubEnv('JWT_ACCESS_SECRET', randomBytes(32).toString('hex'));
+vi.stubEnv('JWT_REFRESH_SECRET', randomBytes(32).toString('hex'));
+vi.stubEnv('JWT_ACCESS_EXPIRY', '15m');
+vi.stubEnv('JWT_REFRESH_EXPIRY', '7d');
+vi.stubEnv('LOG_LEVEL', 'fatal');
+vi.stubEnv('LOG_PRETTY', 'false');
 
-const { runMigrations, closePool } = await import('../src/shared/database/index.js');
-afterAll(async () => {
+async function cleanup() {
   try {
+    const { closePool } = await import('../src/shared/database/pool.js');
     await closePool();
-    await admin.query(`DROP DATABASE ${name}`);
   } finally {
-    await admin.end();
+    vi.unstubAllEnvs();
+    try {
+      await admin.query(`DROP DATABASE ${name}`);
+    } finally {
+      await admin.end();
+    }
   }
-});
-await runMigrations();
+}
+
+try {
+  const { runMigrations, query } = await import('../src/shared/database/index.js');
+  const db = await query('SELECT current_database() AS name');
+  if (db.rows[0]?.['name'] !== name) throw new Error('Test database mismatch');
+  await runMigrations();
+} catch (error) {
+  await cleanup();
+  throw error;
+}
+afterAll(cleanup);
