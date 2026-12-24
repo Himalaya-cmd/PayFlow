@@ -30,7 +30,6 @@ export interface PoolConfig {
  * Initialized lazily on first use.
  */
 let pool: Pool | null = null;
-let poolConfig: PoolConfig | null = null;
 
 /**
  * Initialize the connection pool.
@@ -56,7 +55,6 @@ export function initializePool(customConfig?: PoolConfig): Pool {
     connectionTimeoutMillis: 5000,
   };
 
-  poolConfig = cfg;
   pool = new Pool({
     host: cfg.host,
     port: cfg.port,
@@ -69,8 +67,8 @@ export function initializePool(customConfig?: PoolConfig): Pool {
     connectionTimeoutMillis: cfg.connectionTimeoutMillis ?? 5000,
   });
 
-  pool.on('error', (err) => {
-    logger.error({ err }, 'Unexpected database pool error');
+  pool.on('error', () => {
+    logger.error('Unexpected database pool error');
   });
 
   pool.on('connect', () => {
@@ -103,7 +101,6 @@ export async function resetPool(): Promise<void> {
   if (pool) {
     await pool.end();
     pool = null;
-    poolConfig = null;
   }
 }
 
@@ -120,11 +117,11 @@ export async function query<T extends QueryResultRow = Record<string, unknown>>(
   try {
     const result = await pool.query<T>(text, params);
     const duration = Date.now() - start;
-    logger.debug({ query: text.substring(0, 100), duration, rows: result.rowCount }, 'Query executed');
+    logger.debug({ duration, rows: result.rowCount }, 'Query executed');
     return result;
   } catch (error) {
     const duration = Date.now() - start;
-    logger.error({ query: text.substring(0, 100), duration, error }, 'Query failed');
+    logger.error({ duration }, 'Query failed');
     throw error;
   }
 }
@@ -142,11 +139,11 @@ export async function queryWithClient<T extends QueryResultRow = Record<string, 
   try {
     const result = await client.query<T>(text, params);
     const duration = Date.now() - start;
-    logger.debug({ query: text.substring(0, 100), duration, rows: result.rowCount }, 'Query executed (tx)');
+    logger.debug({ duration, rows: result.rowCount }, 'Query executed (tx)');
     return result;
   } catch (error) {
     const duration = Date.now() - start;
-    logger.error({ query: text.substring(0, 100), duration, error }, 'Query failed (tx)');
+    logger.error({ duration }, 'Query failed (tx)');
     throw error;
   }
 }

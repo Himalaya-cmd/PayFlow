@@ -40,12 +40,12 @@ async function main(): Promise<void> {
       }
       default: {
         console.log('Usage: npx tsx src/cli/migrate.ts [up|status]');
-        process.exit(1);
+        process.exitCode = 1;
       }
     }
-  } catch (error) {
-    logger.error({ error }, 'Migration failed');
-    process.exit(1);
+  } catch {
+    logger.error( 'Migration failed');
+    process.exitCode = 1;
   } finally {
     await closePool();
   }

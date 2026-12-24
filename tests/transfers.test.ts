@@ -8,10 +8,8 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import {
-  initializePool,
   closePool,
   query,
-  resetPool,
 } from '../src/shared/database/index.js';
 import { hashPassword } from '../src/shared/utils/crypto.js';
 
@@ -24,17 +22,8 @@ let walletBId: string;
 
 // Test setup: initialize database and create test users/wallets
 beforeAll(async () => {
-  // Reset pool to pick up test config
-  await resetPool();
-  initializePool({
-    host: process.env['DB_HOST'] ?? 'localhost',
-    port: parseInt(process.env['DB_PORT'] ?? '5432', 10),
-    database: process.env['DB_NAME'] ?? 'payflow_test',
-    user: process.env['DB_USER'] ?? 'payflow',
-    password: process.env['DB_PASSWORD'] ?? 'payflow_dev_password',
-    max: 20,
-    min: 0,
-  });
+
+
 
   app = createApp();
 

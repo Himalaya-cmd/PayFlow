@@ -6,9 +6,10 @@
  * Does NOT support automatic rollback in production (dangerous).
  */
 
+import { withTransaction } from './transaction.js';
 import fs from 'fs';
 import path from 'path';
-import { query, queryWithClient, getPool, initializePool } from './pool.js';
+import { query, queryWithClient } from './pool.js';
 import { logger } from '../logging/index.js';
 
 // Resolve migrations directory relative to this file
@@ -73,39 +74,11 @@ function discoverMigrations(migrationsDir: string): Array<{ version: string; nam
 async function applyMigration(version: string, name: string, sql: string): Promise<void> {
   logger.info({ version, name }, 'Applying migration');
 
-  const pool = getPool();
-  const client = await pool.connect();
-
-  try {
-    // Begin transaction on this specific client
-    await queryWithClient(client, 'BEGIN');
-
-    // Execute migration SQL on the same client
-    await queryWithClient(client, sql);
-
-    // Record migration in schema_migrations on the same client
-    await queryWithClient(
-      client,
-      'INSERT INTO schema_migrations (version, name) VALUES ($1, $2)',
-      [version, name]
-    );
-
-    // Commit on the same client
-    await queryWithClient(client, 'COMMIT');
-    logger.info({ version, name }, 'Migration applied successfully');
-  } catch (error) {
-    // Rollback on the same client
-    try {
-      await queryWithClient(client, 'ROLLBACK');
-    } catch (rollbackError) {
-      logger.error({ rollbackError, originalError: error }, 'Rollback failed during migration');
-    }
-    logger.error({ version, name, error }, 'Migration failed, rolled back');
-    throw error;
-  } finally {
-    // Always release the client back to the pool
-    client.release();
-  }
+  await withTransaction(async client => {
+    await client.query(sql);
+    await queryWithClient(client,
+      'INSERT INTO schema_migrations (version, name) VALUES ($1, $2)', [version, name]);
+  });
 }
 
 /**
@@ -115,13 +88,8 @@ async function applyMigration(version: string, name: string, sql: string): Promi
 export async function runMigrations(migrationsDir?: string): Promise<void> {
   const dir = migrationsDir || MIGRATIONS_DIR;
 
-  if (!fs.existsSync(dir)) {
-    logger.warn({ dir }, 'Migrations directory does not exist, skipping');
-    return;
-  }
 
   // Initialize pool if not already done
-  initializePool();
 
   // Ensure tracking table exists
   await ensureMigrationsTable();
@@ -156,7 +124,6 @@ export async function getMigrationStatus(migrationsDir?: string): Promise<{
   pending: Array<{ version: string; name: string }>;
 }> {
   const dir = migrationsDir || MIGRATIONS_DIR;
-  initializePool();
   await ensureMigrationsTable();
 
   const applied = await query<MigrationRecord>(
@@ -188,25 +155,9 @@ export async function getMigrationStatus(migrationsDir?: string): Promise<{
 export async function rollbackMigration(version: string, rollbackSql: string): Promise<void> {
   logger.warn({ version }, 'DANGEROUS: Rolling back migration - NOT recommended for production');
 
-  initializePool();
-  const pool = getPool();
-  const client = await pool.connect();
-
-  try {
-    await queryWithClient(client, 'BEGIN');
-    await queryWithClient(client, rollbackSql);
-    await queryWithClient(client, 'DELETE FROM schema_migrations WHERE version = $1', [version]);
-    await queryWithClient(client, 'COMMIT');
-    logger.warn({ version }, 'Migration rolled back');
-  } catch (error) {
-    try {
-      await queryWithClient(client, 'ROLLBACK');
-    } catch (rollbackError) {
-      logger.error({ rollbackError, originalError: error }, 'Rollback failed during migration rollback');
-    }
-    logger.error({ version, error }, 'Rollback failed');
-    throw error;
-  } finally {
-    client.release();
-  }
+  await withTransaction(async client => {
+    await client.query(rollbackSql);
+    const result = await client.query('DELETE FROM schema_migrations WHERE version = $1', [version]);
+    if (!result.rowCount) throw new Error('Unknown migration version');
+  });
 }

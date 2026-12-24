@@ -31,44 +31,24 @@ export async function withTransaction<T>(callback: TransactionCallback<T>): Prom
   const pool = getPool();
   const client: PoolClient = await pool.connect();
 
-  let transactionStarted = false;
-  let originalError: Error | null = null;
-
+  let discard = false;
   try {
-    // Begin transaction
-    await queryWithClient(client, 'BEGIN');
-    transactionStarted = true;
-
-    // Execute the callback
+    await client.query('BEGIN');
     const result = await callback(client);
-
-    // Commit on success
-    await queryWithClient(client, 'COMMIT');
-    logger.debug('Transaction committed');
-
+    const commit = await client.query('COMMIT');
+    // PostgreSQL returns ROLLBACK if a callback swallowed a SQL error.
+    if (commit.command !== 'COMMIT') throw new Error('Transaction did not commit');
     return result;
   } catch (error) {
-    originalError = error as Error;
-    logger.debug({ error: originalError.message }, 'Transaction error, rolling back');
-
-    // Attempt rollback
-    if (transactionStarted) {
-      try {
-        await queryWithClient(client, 'ROLLBACK');
-        logger.debug('Transaction rolled back');
-      } catch (rollbackError) {
-        // Rollback failed - log but don't mask original error
-        logger.error({ rollbackError, originalError: originalError.message }, 'Rollback failed');
-        // Attach rollback error to original for debugging
-        (originalError as Error & { rollbackError?: unknown }).rollbackError = rollbackError;
-      }
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      discard = true;
+      logger.error('Rollback failed, discarding database connection');
     }
-
-    throw originalError;
+    throw error;
   } finally {
-    // Always release the client back to the pool
-    client.release();
-    logger.debug('Transaction client released');
+    client.release(discard);
   }
 }
 
@@ -81,6 +61,7 @@ export async function withSavepoint<T>(
   savepointName: string,
   callback: (client: PoolClient) => Promise<T>
 ): Promise<T> {
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(savepointName)) throw new Error('Invalid savepoint name');
   await queryWithClient(client, `SAVEPOINT ${savepointName}`);
   try {
     const result = await callback(client);
@@ -88,6 +69,7 @@ export async function withSavepoint<T>(
     return result;
   } catch (error) {
     await queryWithClient(client, `ROLLBACK TO SAVEPOINT ${savepointName}`);
+    await queryWithClient(client, `RELEASE SAVEPOINT ${savepointName}`);
     throw error;
   }
 }

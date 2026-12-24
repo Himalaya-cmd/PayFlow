@@ -6,7 +6,6 @@
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import {
-  initializePool,
   getPool,
   query,
   healthCheck,
@@ -14,19 +13,6 @@ import {
   withTransaction,
   runMigrations,
 } from '../src/shared/database/index.js';
-
-// Single pool initialization for all test suites
-beforeAll(() => {
-  initializePool({
-    host: process.env['DB_HOST'] ?? 'localhost',
-    port: parseInt(process.env['DB_PORT'] ?? '5432', 10),
-    database: process.env['DB_NAME'] ?? 'payflow_test',
-    user: process.env['DB_USER'] ?? 'payflow',
-    password: process.env['DB_PASSWORD'] ?? 'payflow_dev_password',
-    max: 20,
-    min: 0,
-  });
-});
 
 afterAll(async () => {
   await closePool();
@@ -130,7 +116,7 @@ describe('Transaction Helper - withTransaction', () => {
 
     // Pool should have same or more idle connections (client released)
     // Note: pool behavior may vary, but client should be released
-    expect(pool.idleCount).toBeGreaterThanOrEqual(0);
+    expect(pool.idleCount).toBe(pool.totalCount);
   });
 
   it('handles nested operations within transaction', async () => {

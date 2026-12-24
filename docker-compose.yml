@@ -6,7 +6,7 @@ services:
     environment:
       POSTGRES_DB: payflow
       POSTGRES_USER: payflow
-      POSTGRES_PASSWORD: payflow_dev_password
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
     ports:
       - "5434:5432"
     volumes:

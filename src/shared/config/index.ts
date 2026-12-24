@@ -13,10 +13,10 @@ const configSchema = z.object({
   port: z.coerce.number().int().positive().default(3000),
   database: z.object({
     host: z.string().default('localhost'),
-    port: z.coerce.number().int().positive().default(5432),
+    port: z.coerce.number().int().positive().default(5434),
     name: z.string().min(1).default('payflow'),
     user: z.string().min(1).default('payflow'),
-    password: z.string().default('payflow_dev_password'),
+    password: z.string().min(1),
   }),
   jwt: z.object({
     accessSecret: z.string().min(32, 'JWT access secret must be at least 32 characters'),
@@ -26,7 +26,7 @@ const configSchema = z.object({
   }),
   logging: z.object({
     level: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
-    pretty: z.coerce.boolean().default(false),
+    pretty: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
   }),
 });
 
