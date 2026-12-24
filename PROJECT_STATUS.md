@@ -1,39 +1,45 @@
-# PayFlow project status
+# PayFlow · M1 remediation and M2
 
-## M1 · Authentication and wallet
+## Scope for independent review
 
-The local build, lint, migrations and PostgreSQL integration suite passed. See
-[TEST_RESULTS.md](TEST_RESULTS.md) for the verification record and
-[LEARNING_NOTES.md](LEARNING_NOTES.md) for a guided walkthrough. This supersedes
-the historical milestone counts in tasks_done.md and the setup snapshot in CLAUDE.md.
+- V007 adds account token versions and provisions missing zero-balance wallets. A
+  conditional password update revokes previous access and refresh credentials.
+  Users with older unversioned tokens must log in again. Wallet GET requests are
+  read-only and query by the authenticated owner.
+- Compose publishes PostgreSQL on 127.0.0.1, using port 5434 by default.
+  The existing development volume and its original credentials were retained.
+  For a fresh checkout, copy .env.example to .env and supply independent secrets.
+- POST /api/v1/transfers derives the source from the caller, locks both wallets,
+  and commits both balances, a matched ledger pair and the payment together.
+  Keys are scoped to the source wallet. Matching retries return the original
+  sender receipt. A changed payment under the same key returns 409.
+- GET /api/v1/transfers and GET /api/v1/transfers/:transactionId are limited to
+  participants. Responses omit ledger snapshots and keys. Only the POST receipt
+  includes the sender's own before and after balances.
+- V008 enforces exact monetary bounds, distinct wallets, scoped keys, matching
+  ledger pairs and immutable completed transfers. All applied migrations are
+  preserved. The development data check found no financial inconsistencies.
 
-- PostgreSQL 16 runs under Compose. Six migrations cover users, wallets, existing
-  transaction and ledger tables, the timestamp trigger fix and unique email lookup.
-- Registration stores a bcrypt hash and creates one INR wallet in a single transaction.
-  Concurrent duplicates produce one account and a conflict response.
-- Login, access and refresh JWTs, profile, password change and cookie logout work
-  through Express. Input validation and errors have HTTP regression tests.
-- Wallet reads use the authenticated owner. Amounts are integer paise and display
-  strings retain two decimal places.
+## Remaining work
 
-## Boundaries for review
+Independent review comes next. M3's broader payment lifecycle is deferred.
+An entirely rolled-back attempt leaves its key available. The simulator uses
+test-only opening balances. Deposit and withdrawal APIs remain out of scope.
+Offset pagination is deterministic for a fixed data set. Concurrent inserts can
+shift subsequent pages. The suite covers bounded concurrency on local PostgreSQL,
+with production load and operational recovery left for later work.
 
-- This is an educational simulator. Logout clears the cookie. A previously copied
-  JWT can be reused until expiration, including after a password change. The existing
-  API also returns refresh tokens in JSON. Review revocation, cookie-only transport
-  for browser clients, login throttling and abuse controls before production use.
-- PostgreSQL stores BIGINT. This numeric wallet API rejects balances beyond the
-  JavaScript safe integer range. Review a decimal-string API before expanding that range.
-- Existing transfer creation and regression tests predate M1. Detail and list endpoints
-  still return 501. Duplicate replay can report placeholder balances. Concurrent
-  retries and isolation under load need separate review. These are M2 review items.
-- V006 fails safely if an older database already has case-only email collisions.
-  Resolve ownership explicitly before retrying. This session's database migrated cleanly.
-- The local Compose volume retains its original development password. It was present
-  in Git history before this work. Use fresh independent credentials in other environments.
+## M5 security backlog
 
-## Next step
+Logout clears the refresh cookie. A copied credential can survive logout until
+expiry or a password change. Add per-session revocation, refresh rotation with
+reuse detection, and device/session management. Review cookie-only browser
+transport, CSRF protection, key rotation, TLS, login throttling, registration
+and transfer rate limits, and abuse monitoring. Separate application privileges
+from test database creation and schema administration. The original disposable
+database credential exists in early Git history. Use independent deployment
+credentials.
 
-Independent review of registration rollback, token verification, ownership and
-database isolation. M1 is ready for that review. Plan M2 only after approval.
-Keep the existing double-entry and append-only rules in CLAUDE.md.
+See [verification](TEST_RESULTS.md), [decisions](DECISIONS.md) and
+[learning notes](LEARNING_NOTES.md). This status supersedes the historical
+milestone summaries in CLAUDE.md and tasks_done.md.

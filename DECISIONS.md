@@ -1,4 +1,4 @@
-# M1 design decisions
+# PayFlow design decisions
 
 ## Application boundaries
 
@@ -32,8 +32,12 @@ Keep bcryptjs at cost 12 for compatibility with existing hashes. Hash before acq
 a database client. Reject inputs over 72 UTF-8 bytes to avoid silent truncation.
 Use independent JWT keys, typed claims, expiration checks and a fixed signing
 algorithm. Validate configuration before accepting requests. Maintain the existing
-body and cookie contract for refresh. Stateless verification keeps M1 small but
-makes immediate revocation a separate design decision.
+body and cookie contract for refresh. V007 adds a version check against PostgreSQL for each
+authenticated request. This costs a database read. It gives password changes an
+immediate effect on subsequent access and refresh checks. A conditional update
+matches the previously verified hash and increments the version in one statement.
+This avoids holding a row lock while bcrypt runs. Requests already authenticated
+can finish. Per-session revocation remains an M5 decision.
 
 ## Wallet and money
 
@@ -54,8 +58,35 @@ history is immutable. This costs a few seconds and needs a local role with
 database creation rights. Verify behavior against PostgreSQL rather than relying
 only on trigger names.
 
-Keep existing transfer creation working. Fix the expression comparing BIGINT
-amounts, read both locked wallets on the transaction client, and let the wrapper
-roll back on failure. A failed-status write on an aborted client can obscure
-the original error and is rolled back with the rest of the transaction. Additional
-transfer capabilities, infrastructure and production hardening require separate review.
+## M2 · Transfer and ledger decisions
+
+- **Source and locking.** The authenticated user ID selects the source row inside
+  the transaction. A single SELECT obtains both wallet rows in PostgreSQL UUID order
+  with FOR UPDATE. Input UUIDs are canonicalized first. The database checks paired
+  balances within one transaction, with currency and funds checked in the service.
+- **Idempotency.** The source lock serializes all requests that share a source.
+  A separate lookup after locking uses a fresh READ COMMITTED snapshot. A unique
+  constraint on (source_wallet_id, idempotency_key) backs the protocol. This avoids
+  an insert-before-lock strategy that could acquire foreign key locks in opposing
+  orders. Independent wallets may use the same key. This serializes hot wallets.
+- **Matching and failure.** Trim keys and descriptions, treat a blank description
+  as absent and compare the canonical destination, integer amount and description.
+  A committed match returns 201 with the original transaction ID and sender snapshot.
+  Reconstruct the before value with integer addition. A mismatched request returns
+  409. Validation and rollback leave no reservation. Retry an uncertain outcome
+  with the same key and parameters. A new key authorizes a new payment.
+- **Integrity.** V008 adds per-side uniqueness and deferred constraint triggers on
+  transaction and ledger writes. A completed transfer must have the correct debit
+  and credit at commit. Other transfer statuses must have zero entries. The
+  existing immutable-row trigger protects ledger history. A completed transfer
+  cannot change its terms. An upgrade checks existing pairs and aborts on an
+  inconsistency. Database pair checks supplement the service's atomic balance
+  updates. Reconciliation is still necessary to detect out-of-band writes.
+- **Bounds.** Every amount lies in 1 through 9,007,199,254,740,991 paise. Balances
+  may also be zero. SQL uses BIGINT and JavaScript uses BigInt for overflow and
+  receipt arithmetic. Convert to JSON numbers only within the safe range.
+- **Privacy and pagination.** History joins the authenticated wallet to either side
+  of the transaction and only selects shared fields. Foreign and missing details
+  both yield 404. Limit and offset are bounded, with creation time and UUID as
+  descending sort keys. Offset keeps the API simple. Keyset pagination would
+  reduce page drift for frequently changing histories.

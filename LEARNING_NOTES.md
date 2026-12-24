@@ -8,7 +8,7 @@ files open. [DECISIONS.md](DECISIONS.md) records the trade-offs.
 
 Use Node.js 20 or newer, npm, Docker Compose and a local PostgreSQL role allowed
 to create databases. Run commands from the repository root. If you already have a
-working local .env, keep it private. For a fresh checkout, create a local .env using
+working local .env, keep it private. For a fresh checkout, copy .env.example to .env using
 the names below. Use a new database password and two independent random JWT keys.
 Generate each value locally with a password manager. Keep credentials out of shell
 history, screenshots and Git.
@@ -57,7 +57,7 @@ src/
   modules/
     auth/                     account, login, JWT middleware and profile
     wallets/                  owner reads and balance conversion
-    transfers/                existing work for later review
+    transfers/                payment, scoped replay and participant history
   shared/
     config/                   dotenv and Zod startup checks
     database/                 pool, transactions, migration runner
@@ -137,6 +137,8 @@ without editing files that other developers already applied.
 | V004 | Ledger references, positive amounts, update and delete rejection |
 | V005 | Supplies the column that the V003 update trigger writes |
 | V006 | Unique index on lower(email) for normalized lookup and concurrent inserts |
+| V007 | Token version and missing legacy wallets |
+| V008 | Scoped payment keys, safe bounds and commit-time ledger checks |
 
 ```text
 users.id 1 ─── 0..1 wallets.user_id
@@ -184,6 +186,7 @@ produce the same login error message. The execution times can still differ.
 Registration or login
     ├─ access token  -> Bearer header -> authenticate -> req.user -> protected route
     └─ refresh token -> body or HttpOnly cookie -> refresh -> new pair
+Password change -> increment token_version -> previous pair rejected
 Logout -> browser clears refresh cookie
 ```
 
@@ -296,7 +299,169 @@ stored balances. The existing transfer tests illustrate that difference.
 5. What happens if the wallet insert fails? PostgreSQL rolls back the user insert
    on the same connection. No successful registration response is issued.
 6. Why can logout leave a token usable? Verification checks signed claims and
-   expiry. A copied token survives a local cookie deletion.
+   expiry plus the account version. A copied token survives cookie deletion until expiry or password change.
 7. What would you verify before expanding transfers? Test contention, account
    ownership, exact retries, balanced ledger pairs and recovery from failures
    using the same database client throughout.
+
+## 10. Password changes and concurrent requests
+
+Trace changePassword in auth.service.ts and updatePasswordHash in
+user.repository.ts. Imagine two devices submit the same current password
+with different replacements. Both can pass bcrypt verification. The UPDATE
+also compares the old stored hash. The first writer changes the hash and
+increments token_version in one statement. PostgreSQL rechecks the second
+writer's condition after the lock wait. Zero updated rows means the verified
+credential has become stale. Only the winner's replacement can log in.
+
+Access and refresh tokens carry the version observed during authentication.
+The middleware compares it against the database on protected requests. Refresh
+also checks the version before signing a new pair. Pre-upgrade tokens lack this
+claim, so sign in again. A password change invalidates earlier credentials
+for subsequent checks. Requests that already passed authentication can finish.
+Logout clears the browser cookie. Per-device revocation is separate M5 work.
+
+V007 creates zero-balance wallets for older accounts missing one. The unique
+user_id prevents a second wallet. GET /wallet now only reads. For an ID-specific
+lookup the SQL checks both owner and wallet ID. A missing or foreign row gives 404.
+
+## 11. Follow an M2 transfer
+
+Read src/modules/transfers/validation/transfer.schema.ts, then the route,
+controller, service and repository. The lock query is in the wallet repository.
+Use tests/transfer-fixtures.ts to see how disposable accounts get opening funds.
+A new real registration starts at zero.
+
+With the existing /api/v1 prefix, POST /transfers accepts this shape.
+
+```json
+{
+  "idempotencyKey": "practice-001",
+  "toWalletId": "aaaaaaaa-1111-4111-8111-111111111111",
+  "amountPaise": 2500,
+  "description": "Lunch"
+}
+```
+
+The example UUID stands for a recipient in the test database. The sender comes
+from the authenticated identity. A caller-supplied source cannot redirect the
+debit. Zod lowercases UUIDs, checks positive safe integers, trims the key and
+normalizes blank descriptions to absent. This makes uppercase self-transfers
+and conflicting retries detectable.
+
+```text
+authenticate -> validate -> BEGIN at READ COMMITTED
+  -> lock owned wallet and destination in database UUID order
+  -> look up key within the locked source wallet
+       match      -> read immutable debit snapshot -> return original receipt
+       conflict   -> roll back -> 409
+       unused     -> check destination, currency, funds and range
+                  -> insert pending transaction
+                  -> debit source and write debit entry
+                  -> credit destination and write credit entry
+                  -> mark completed
+  -> deferred SQL checks at COMMIT -> release -> HTTP 201
+```
+
+The sender receives the original transaction ID and their own balances.
+Only the recipient ID appears in toWallet. In the database both sides have
+snapshots. GET /transfers/:transactionId returns the payment from the caller's
+perspective, with direction sent or received. An unrelated user receives 404.
+GET /transfers?limit=10&offset=0 uses the same participant restriction. The
+defaults are 20 and 0. Limit accepts 1–100 and offset accepts 0–100000.
+Ordering uses created_at DESC and then id DESC to break ties. New payments may
+shift later offset pages. Neither history endpoint returns balances or keys.
+
+## 12. ACID, isolation and locking
+
+Suppose two requests each try to spend 80 of the same 100 paise. Reading
+the balance before locking could let both pass. With FOR UPDATE, one request
+waits. Once the first commits, the second sees 20 paise and fails with 422.
+
+| Property | Where to observe it |
+| --- | --- |
+| Atomicity | Rejecting the second ledger insert undoes the debit and credit together |
+| Consistency | SQL rejects negative balances and mismatched completed transfer pairs |
+| Isolation | PostgreSQL serializes writers to locked wallet rows. Independent wallets can proceed |
+| Durability | After commit, PostgreSQL persists the transaction according to its durability settings |
+
+A deadlock can occur if A holds wallet 1 and waits for wallet 2 while B holds
+wallet 2 and waits for wallet 1. Both transfers order by wallet UUID before
+locking. Even a payment in reverse takes locks in that same order. This reduces
+deadlock risk. Keep locks short and perform every financial statement with
+the same client. A database error should unwind through withTransaction.
+
+Under READ COMMITTED, each command takes a fresh view of committed data.
+The lookup happens in a separate command after the wallet lock. A waiting retry
+can now see the preceding commit. The source lock also serializes requests that
+specify different destinations for one key. See the PostgreSQL references on
+[locking](https://www.postgresql.org/docs/16/explicit-locking.html) and
+[constraint triggers](https://www.postgresql.org/docs/16/sql-createtrigger.html).
+
+## 13. Double-entry bookkeeping and reconciliation
+
+Suppose the sender has 10,000 paise and the recipient has 2,000. Moving
+2,500 paise produces two rows under a single transaction ID.
+
+| Wallet | Before | Entry | After |
+| --- | ---: | ---: | ---: |
+| Sender | 10000 | Debit 2500 | 7500 |
+| Recipient | 2000 | Credit 2500 | 4500 |
+| Total | 12000 | Net zero | 12000 |
+
+Both amounts are positive. The side determines the direction. V008 checks
+one debit against the source and one credit against the destination. Both
+must match the transaction amount. A deferred trigger waits until commit
+because an intermediate state can contain just the debit. A unique constraint
+immediately rejects a second entry for the same side. V004 blocks ledger row
+edits and deletions. Snapshot and amount bounds protect exact conversion to
+the numeric API. Overflow rejects the entire transfer.
+
+Reconciliation independently compares what the journal says happened with
+stored balances. For each wallet, opening balance plus credits minus debits
+must equal the current balance. The following read-only query shows the implied
+opening value. Compare it against each fixture's known starting amount. A
+nonzero value is expected for a funded test wallet.
+
+```sql
+SELECT w.id, w.balance,
+       w.balance - COALESCE(SUM(CASE WHEN e.entry_type = 'credit'
+                                     THEN e.amount ELSE -e.amount END), 0)
+         AS implied_opening_paise
+FROM wallets w
+LEFT JOIN ledger_entries e ON e.wallet_id = w.id
+GROUP BY w.id, w.balance;
+```
+
+The pair trigger checks accounting structure. Reconciliation can also find
+an out-of-band balance change. Investigate differences before taking corrective
+action. Preserve historical rows.
+
+## 14. Idempotency and debugging exercises
+
+Imagine the first payment commits and the connection drops before the client
+receives 201. Retrying with the same key and same normalized payment returns the
+stored payment. The debit snapshot gives the original after balance. Adding
+the amount with BigInt reconstructs the original before balance exactly, even
+after more spending. Reusing that key with changed details returns 409. Each
+sender has a separate key space. A rolled-back payment leaves the key free.
+A client unsure of the outcome should retain the original key and parameters.
+
+Run the focused examples below. Each uses an isolated real PostgreSQL database.
+
+```sh
+npm test -- tests/concurrency.test.ts
+npm test -- tests/ledger.test.ts
+npm test -- tests/transfers.test.ts
+```
+
+1. Why hold a lock in the duplicate test? It forces four sessions to overlap.
+   The test observes the database waiters before releasing them.
+2. What proves a failed credit was atomic? Both balances match the opening
+   fixture and no payment or ledger row remains. A retry then succeeds.
+3. Why can a unique key alone give a poor client experience? It can reject
+   the second insert while the client still needs the original receipt.
+4. How can a ledger sum to zero yet describe the wrong payment? Equal amounts
+   might affect the wrong wallets. Check both participant IDs and the amount.
+5. How does the history test catch data leakage? It checks the full response
+   shape for both participants and queries from a third account.
