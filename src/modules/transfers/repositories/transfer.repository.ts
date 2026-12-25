@@ -83,27 +83,6 @@ export async function createTransaction(
 }
 
 /**
- * Find transaction by idempotency key (for idempotency check).
- */
-export async function findTransactionByIdempotencyKey(
-  client: PoolClient,
-  sourceWalletId: string,
-  idempotencyKey: string
-): Promise<TransactionRecord | null> {
-  const queryFn = <T extends QueryResultRow>(text: string, params?: unknown[]) =>
-    queryWithClient<T>(client, text, params);
-
-  const result = await queryFn<TransactionRecord>(
-    `SELECT id, idempotency_key, source_wallet_id, destination_wallet_id, amount, status, type, description, created_at, completed_at
-     FROM transactions
-     WHERE source_wallet_id = $1 AND idempotency_key = $2`,
-    [sourceWalletId, idempotencyKey]
-  );
-
-  return (result.rows[0] as TransactionRecord | undefined) ?? null;
-}
-
-/**
  * Update transaction status to completed or failed.
  */
 export async function updateTransactionStatus(

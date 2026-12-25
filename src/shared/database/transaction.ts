@@ -32,14 +32,20 @@ export async function withTransaction<T>(callback: TransactionCallback<T>): Prom
   const client: PoolClient = await pool.connect();
 
   let discard = false;
+  let awaitingCommit = false;
   try {
     await client.query('BEGIN');
     const result = await callback(client);
+    awaitingCommit = true;
     const commit = await client.query('COMMIT');
+    awaitingCommit = false;
     // PostgreSQL returns ROLLBACK if a callback swallowed a SQL error.
     if (commit.command !== 'COMMIT') throw new Error('Transaction did not commit');
     return result;
   } catch (error) {
+    // A transport error during COMMIT can leave the outcome unknown.
+    // Retire that session even if a later ROLLBACK appears to succeed.
+    discard = awaitingCommit;
     try {
       await client.query('ROLLBACK');
     } catch {

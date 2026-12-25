@@ -4,7 +4,7 @@ const uuid = z.string().uuid().toLowerCase();
 const text = z
   .string()
   .trim()
-  .refine(value => !value.includes('\0'), 'Invalid character');
+  .refine(value => !/[\0\uD800-\uDFFF]/u.test(value), 'Invalid character');
 
 export const transferSchema = z.object({
   body: z.object({

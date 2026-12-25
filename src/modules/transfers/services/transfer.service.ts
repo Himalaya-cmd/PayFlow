@@ -1,7 +1,7 @@
 import { withTransaction } from '../../../shared/database/index.js';
 import {
   InsufficientFundsError,
-  IdempotencyError,
+  AppError,
   NotFoundError,
   BusinessRuleError,
 } from '../../../shared/errors/index.js';
@@ -13,45 +13,67 @@ import {
 import type { TransferInput, HistoryQuery } from '../validation/transfer.schema.js';
 import {
   createTransaction,
-  findTransactionByIdempotencyKey,
   updateTransactionStatus,
   createLedgerEntry,
   getDebitSnapshot,
   participantTransfers,
 } from '../repositories/transfer.repository.js';
 
-export async function executeTransfer(userId: string, input: TransferInput) {
+import {
+  admitPayment,
+  lockPayment,
+  resolvePayment,
+  type FailureCode,
+} from '../repositories/payment.repository.js';
+
+function rejection(code: FailureCode, amount: number, available?: number) {
+  switch (code) {
+    case 'missing':
+      return new NotFoundError('Destination wallet');
+    case 'self':
+      return new BusinessRuleError('Cannot transfer to the same wallet');
+    case 'currency':
+      return new BusinessRuleError('Wallet currencies differ');
+    case 'overflow':
+      return new BusinessRuleError('Transfer exceeds supported balance range');
+    case 'insufficient':
+      if (available === undefined) throw new Error('Missing rejection snapshot');
+      return new InsufficientFundsError(available, amount);
+  }
+}
+
+async function processPayment(userId: string, input: TransferInput) {
+  const sourceId = await admitPayment(userId, input);
   return withTransaction(async client => {
     await client.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
     const { source, destination } = await lockTransferWallets(client, userId, input.toWalletId);
-    if (!source) throw new NotFoundError('Source wallet');
-
-    // READ COMMITTED gives this statement a fresh snapshot after the lock wait.
-    const prior = await findTransactionByIdempotencyKey(client, source.id, input.idempotencyKey);
-    if (prior) {
-      if (
-        prior.type !== 'transfer' ||
-        prior.status !== 'completed' ||
-        prior.destination_wallet_id !== input.toWalletId ||
-        BigInt(prior.amount) !== BigInt(input.amountPaise) ||
-        (prior.description?.trim() || undefined) !== input.description
-      ) {
-        throw new IdempotencyError(input.idempotencyKey);
-      }
-      const after = await getDebitSnapshot(client, prior.id, source.id);
-      return { transactionId: prior.id, sourceId: source.id, balanceAfter: parseBalance(after) };
+    if (!source || source.id !== sourceId) throw new NotFoundError('Source wallet');
+    const payment = await lockPayment(client, sourceId, input.idempotencyKey);
+    if (payment.state === 'completed') {
+      if (!payment.transaction_id) throw new Error('Missing transaction');
+      const after = await getDebitSnapshot(client, payment.transaction_id, sourceId);
+      return { transactionId: payment.transaction_id, sourceId, balanceAfter: parseBalance(after) };
+    }
+    if (payment.state === 'failed') {
+      if (!payment.failure_code) throw new Error('Missing failure reason');
+      return rejection(
+        payment.failure_code,
+        input.amountPaise,
+        payment.available === null ? undefined : parseBalance(payment.available)
+      );
     }
 
-    if (!destination) throw new NotFoundError('Destination wallet');
-    if (source.id === destination.id)
-      throw new BusinessRuleError('Cannot transfer to the same wallet');
-    if (source.currency !== destination.currency)
-      throw new BusinessRuleError('Wallet currencies differ');
-    if (source.balance < input.amountPaise) {
-      throw new InsufficientFundsError(source.balance, input.amountPaise);
+    // Return the decision so the wrapper commits it before Express receives the error.
+    async function reject(failure: FailureCode, available?: number) {
+      await resolvePayment(client, sourceId, input.idempotencyKey, { failure, available });
+      return rejection(failure, input.amountPaise, available);
     }
+    if (!destination) return reject('missing');
+    if (source.id === destination.id) return reject('self');
+    if (source.currency !== destination.currency) return reject('currency');
+    if (source.balance < input.amountPaise) return reject('insufficient', source.balance);
     if (BigInt(destination.balance) + BigInt(input.amountPaise) > BigInt(Number.MAX_SAFE_INTEGER)) {
-      throw new BusinessRuleError('Transfer exceeds supported balance range');
+      return reject('overflow');
     }
 
     const transaction = await createTransaction(client, {
@@ -89,8 +111,39 @@ export async function executeTransfer(userId: string, input: TransferInput) {
 
     await updateTransactionStatus(client, transaction.id, 'completed');
 
+    await resolvePayment(client, sourceId, input.idempotencyKey, { transactionId: transaction.id });
     return { transactionId: transaction.id, sourceId: source.id, balanceAfter: fromBalanceAfter };
   });
+}
+
+function isTransientFailure(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if ('code' in error && typeof error.code === 'string') {
+    // PostgreSQL connection, rollback, resource, shutdown, lock and timeout errors.
+    return /^(08|40|53|57P0|55P03|57014|ECONN|EPIPE|ETIMEDOUT)/.test(error.code);
+  }
+  return /^(Connection terminated|timeout exceeded when trying to connect|Connection terminated due to connection timeout)/i.test(
+    error.message
+  );
+}
+
+export async function executeTransfer(userId: string, input: TransferInput) {
+  try {
+    const result = await processPayment(userId, input);
+    if (result instanceof AppError) throw result;
+    return result;
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    // A lost commit acknowledgement has an unknown outcome. Never persist a failure here.
+    if (isTransientFailure(error)) {
+      throw new AppError(
+        'Retry with the same key and payment details',
+        503,
+        'PAYMENT_RETRY_REQUIRED'
+      );
+    }
+    throw error;
+  }
 }
 
 export async function getTransfers(userId: string, page: HistoryQuery, transactionId?: string) {
