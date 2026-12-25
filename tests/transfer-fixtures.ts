@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { expect } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
-import { query } from '../src/shared/database/index.js';
-import { generateAccessToken } from '../src/shared/utils/crypto.js';
+import { query, withTransaction } from '../src/shared/database/index.js';
+import { openSession } from '../src/modules/auth/repositories/session.repository.js';
 
 export const app = createApp();
 export const path = '/api/v1/transfers';
@@ -20,7 +20,10 @@ export async function funded(balance: number, currency = 'INR') {
     [email, balance, currency, 'a' + randomUUID().slice(1)]
   );
   const row = result.rows[0]!;
-  return { id: row.id, token: generateAccessToken(row.user_id, email, 0) };
+  return {
+    id: row.id,
+    token: (await withTransaction(client => openSession(client, row.user_id, 0))).accessToken,
+  };
 }
 
 export type Actor = Awaited<ReturnType<typeof funded>>;

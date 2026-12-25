@@ -126,6 +126,6 @@ export async function updateBalance(
 
   const wallet = result.rows[0];
   if (!wallet) throw new Error('Wallet update failed');
-  logger.debug({ walletId, amountDelta, newBalance: wallet.balance }, 'Wallet balance updated');
+  logger.debug({ walletId }, 'Wallet balance updated');
   return toWallet(wallet);
 }

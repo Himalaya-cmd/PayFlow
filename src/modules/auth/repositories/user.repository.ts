@@ -32,7 +32,8 @@ export async function createUser(
   input: CreateUserInput
 ): Promise<UserRecord> {
   const queryFn = client
-    ? <T extends QueryResultRow>(text: string, params?: unknown[]) => queryWithClient<T>(client, text, params)
+    ? <T extends QueryResultRow>(text: string, params?: unknown[]) =>
+        queryWithClient<T>(client, text, params)
     : <T extends QueryResultRow>(text: string, params?: unknown[]) => query<T>(text, params);
 
   const result = await queryFn<UserRecord>(
@@ -86,10 +87,5 @@ export async function updatePasswordHash(
      WHERE id = $2 AND password_hash = $3`,
     [newPasswordHash, userId, expectedHash]
   );
-  return result.rowCount === 1;
-}
-
-export async function hasCurrentVersion(id: string, version: number): Promise<boolean> {
-  const result = await query('SELECT 1 FROM users WHERE id = $1 AND token_version = $2', [id, version]);
   return result.rowCount === 1;
 }

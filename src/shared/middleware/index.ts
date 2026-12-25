@@ -4,4 +4,4 @@
 
 export { asyncHandler } from './asyncHandler.js';
 export { validate } from './validate.js';
-export { authenticate, optionalAuth } from '../../modules/auth/middleware/auth.middleware.js';
+export { authenticate } from '../../modules/auth/middleware/auth.middleware.js';

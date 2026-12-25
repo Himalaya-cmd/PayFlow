@@ -136,7 +136,7 @@ export async function createLedgerEntry(
   const entry = result.rows[0];
   if (!entry) throw new Error('Ledger entry creation failed');
   logger.debug(
-    { transactionId: input.transactionId, walletId: input.walletId, type: input.entryType, amount: input.amount },
+    { transactionId: input.transactionId, walletId: input.walletId, type: input.entryType },
     'Ledger entry created'
   );
   return entry;

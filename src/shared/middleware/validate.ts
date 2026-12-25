@@ -9,14 +9,19 @@ import type { AnyZodObject } from 'zod';
 import { ValidationError } from '../errors/index.js';
 
 // All current schemas are synchronous. Express 4 forwards errors via next.
-export const validate = (schema: AnyZodObject): RequestHandler =>
+export const validate =
+  (schema: AnyZodObject): RequestHandler =>
   (req, _res, next) => {
-    const result = schema.safeParse({ body: req.body as unknown, query: req.query, params: req.params });
+    const result = schema.safeParse({
+      body: req.body as unknown,
+      query: req.query,
+      params: req.params,
+    });
     if (!result.success) {
       const fields: Record<string, string[]> = {};
       for (const issue of result.error.issues) {
         const path = issue.path.join('.');
-        (fields[path] ??= []).push(issue.message);
+        (fields[path] ??= []).push('Invalid value');
       }
       next(new ValidationError('Request validation failed', fields));
       return;

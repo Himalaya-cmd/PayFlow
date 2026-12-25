@@ -1,132 +1,75 @@
-/**
- * PayFlow Auth Controller
- *
- * HTTP request handlers for authentication endpoints.
- */
-
-import type { CookieOptions, Request, Response, RequestHandler } from 'express';
+import type { Request, Response, CookieOptions } from 'express';
 import { config } from '../../../shared/config/index.js';
-import { asyncHandler } from '../../../shared/middleware/index.js';
-import { register, login, refresh, logout, getProfile, changePassword } from '../services/auth.service.js';
+import { asyncHandler } from '../../../shared/middleware/asyncHandler.js';
+import { AuthenticationError, NotFoundError } from '../../../shared/errors/index.js';
+import { register, login, getProfile, changePassword } from '../services/auth.service.js';
+import { rotate, logout, listSessions, revoke } from '../repositories/session.repository.js';
+import type { RegisterInput, LoginInput } from '../validation/auth.schema.js';
 
-const cookieOptions: CookieOptions = {
+const secure = config.nodeEnv === 'production';
+const cookie = secure ? '__Host-payflow-refresh' : 'refreshToken';
+const settings: CookieOptions = {
   httpOnly: true,
-  secure: config.nodeEnv === 'production',
-  sameSite: 'lax',
+  secure,
+  sameSite: 'strict',
+  path: secure ? '/' : '/api/v1/auth',
 };
-const refreshCookie = { ...cookieOptions, maxAge: config.jwt.refreshExpiry * 1000 };
 
-/**
- * POST /auth/register
- * Register a new user.
- */
-export const registerController: RequestHandler = asyncHandler(async (req: Request, res: Response) => {
-  const { email, password, fullName } = req.body as { email: string; password: string; fullName: string };
+function credential(req: Request) {
+  const value: unknown = req.cookies?.[cookie];
+  if (typeof value !== 'string' || !/^[\w-]{43}$/.test(value))
+    throw new AuthenticationError('Invalid or expired session');
+  return value;
+}
+function owner(req: Request) {
+  if (!req.user) throw new AuthenticationError();
+  return req.user;
+}
 
+function respond(
+  res: Response,
+  tokens: Awaited<ReturnType<typeof rotate>>,
+  user?: Awaited<ReturnType<typeof getProfile>>
+) {
+  res.cookie(cookie, tokens.refreshToken, { ...settings, expires: tokens.expiresAt });
+  res.json({ user, accessToken: tokens.accessToken });
+}
+export const registerController = asyncHandler(async (req, res) => {
+  const { email, password, fullName } = req.body as RegisterInput;
   const result = await register(email, password, fullName);
-
-  // Set refresh token as httpOnly cookie (optional, also returned in body)
-  res.cookie('refreshToken', result.tokens.refreshToken, refreshCookie);
-
-  res.status(201).json({
-    user: result.user,
-    accessToken: result.tokens.accessToken,
-    refreshToken: result.tokens.refreshToken,
-  });
+  respond(res.status(201), result.tokens, result.user);
 });
-
-/**
- * POST /auth/login
- * Login with email and password.
- */
-export const loginController: RequestHandler = asyncHandler(async (req: Request, res: Response) => {
-  const { email, password } = req.body as { email: string; password: string };
-
+export const loginController = asyncHandler(async (req, res) => {
+  const { email, password } = req.body as LoginInput;
   const result = await login(email, password);
-
-  res.cookie('refreshToken', result.tokens.refreshToken, refreshCookie);
-
-  res.json({
-    user: result.user,
-    accessToken: result.tokens.accessToken,
-    refreshToken: result.tokens.refreshToken,
-  });
+  respond(res, result.tokens, result.user);
 });
-
-/**
- * POST /auth/refresh
- * Refresh access token using refresh token.
- */
-export const refreshController: RequestHandler = asyncHandler(async (req: Request, res: Response) => {
-  // Accept refresh token from body or cookie
-  const cookies = req.cookies as Record<string, string | undefined> | undefined;
-  const refreshToken = (req.body as { refreshToken?: string }).refreshToken ?? cookies?.['refreshToken'];
-
-  if (typeof refreshToken !== 'string' || !refreshToken) {
-    res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Refresh token required' } });
-    return;
-  }
-
-  const tokens = await refresh(refreshToken);
-
-  res.cookie('refreshToken', tokens.refreshToken, refreshCookie);
-
-  res.json({
-    accessToken: tokens.accessToken,
-    refreshToken: tokens.refreshToken,
-  });
+export const refreshController = asyncHandler(async (req, res) => {
+  respond(res, await rotate(credential(req)));
 });
-
-/**
- * POST /auth/logout
- * Logout (clears refresh token cookie).
- */
-export const logoutController: RequestHandler = asyncHandler((req: Request, res: Response) => {
-  const cookies = req.cookies as Record<string, string | undefined> | undefined;
-  const refreshToken = (req.body as { refreshToken?: string }).refreshToken ?? cookies?.['refreshToken'];
-
-  logout(typeof refreshToken === 'string' ? refreshToken : undefined);
-
-  res.clearCookie('refreshToken', cookieOptions);
-
-  res.json({ message: 'Logged out successfully' });
+export const logoutController = asyncHandler(async (req, res) => {
+  await logout(credential(req));
+  res.clearCookie(cookie, settings).json({ message: 'Logged out successfully' });
 });
-
-/**
- * GET /auth/profile
- * Get authenticated user's profile.
- */
-export const profileController: RequestHandler = asyncHandler(async (req: Request, res: Response) => {
-  const userId = req.user?.id;
-  if (!userId) {
-    res.status(401).json({ error: { code: 'AUTHENTICATION_ERROR', message: 'Not authenticated' } });
-    return;
-  }
-
-  const profile = await getProfile(userId);
-  if (!profile) {
-    res.status(404).json({ error: { code: 'NOT_FOUND', message: 'User not found' } });
-    return;
-  }
-
-  res.json(profile);
+export const profileController = asyncHandler(async (req, res) => {
+  res.json(await getProfile(owner(req).id));
 });
-
-/**
- * POST /auth/change-password
- * Change password for authenticated user.
- */
-export const changePasswordController: RequestHandler = asyncHandler(async (req: Request, res: Response) => {
-  const userId = req.user?.id;
-  if (!userId) {
-    res.status(401).json({ error: { code: 'AUTHENTICATION_ERROR', message: 'Not authenticated' } });
-    return;
-  }
-
-  const { currentPassword, newPassword } = req.body as { currentPassword: string; newPassword: string };
-
-  await changePassword(userId, currentPassword, newPassword);
-
-  res.clearCookie('refreshToken', cookieOptions);
-  res.json({ message: 'Password changed successfully' });
+export const changePasswordController = asyncHandler(async (req, res) => {
+  const { currentPassword, newPassword } = req.body as {
+    currentPassword: string;
+    newPassword: string;
+  };
+  await changePassword(owner(req).id, currentPassword, newPassword);
+  res.clearCookie(cookie, settings).json({ message: 'Password changed successfully' });
+});
+export const sessionsController = asyncHandler(async (req, res) => {
+  const user = owner(req);
+  res.json({ sessions: await listSessions(user.id, user.sessionId) });
+});
+export const revokeController = asyncHandler(async (req, res) => {
+  const user = owner(req);
+  const id = req.params['sessionId'];
+  if (!id || !(await revoke(user.id, id))) throw new NotFoundError('Session');
+  if (user.sessionId === id) res.clearCookie(cookie, settings);
+  res.sendStatus(204);
 });

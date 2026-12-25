@@ -22,6 +22,19 @@ try {
 }
 
 vi.stubEnv('NODE_ENV', 'test');
+vi.stubEnv('BROWSER_ORIGIN', 'http://localhost:5173');
+for (const name of [
+  'REGISTER_LIMIT',
+  'LOGIN_LIMIT',
+  'REFRESH_LIMIT',
+  'PAYMENT_LIMIT',
+  'FRAUD_WINDOW_SECONDS',
+  'FRAUD_MAX_FAILURES',
+  'FRAUD_MAX_PAYMENTS',
+  'FRAUD_LARGE_PAISE',
+  'FRAUD_VELOCITY_PAISE',
+])
+  vi.stubEnv(name, undefined);
 vi.stubEnv('DB_NAME', name);
 vi.stubEnv('JWT_ACCESS_SECRET', randomBytes(32).toString('hex'));
 vi.stubEnv('JWT_REFRESH_SECRET', randomBytes(32).toString('hex'));

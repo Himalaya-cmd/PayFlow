@@ -1,3 +1,4 @@
+import {throttle} from '../../../shared/middleware/security.js';
 import { Router } from 'express';
 import {
   createTransferController,
@@ -11,7 +12,7 @@ import { asyncHandler } from '../../../shared/middleware/asyncHandler.js';
 
 const router = Router();
 router.use(authenticate);
-router.post('/', validate(transferSchema), asyncHandler(createTransferController));
+router.post('/', throttle('payment'), validate(transferSchema), asyncHandler(createTransferController));
 router.get('/:transactionId', validate(getTransferSchema), asyncHandler(getTransferController));
 router.get('/', validate(historySchema), asyncHandler(listTransfersController));
 

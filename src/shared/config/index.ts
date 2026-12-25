@@ -27,8 +27,8 @@ const configSchema = z.object({
   jwt: z.object({
     accessSecret: z.string().trim().min(32, 'JWT access secret must be at least 32 characters'),
     refreshSecret: z.string().trim().min(32, 'JWT refresh secret must be at least 32 characters'),
-    accessExpiry: expiry.default('15m'),
-    refreshExpiry: expiry.default('7d'),
+    accessExpiry: expiry.default('15m').refine(n=>n<=900),
+    refreshExpiry: expiry.default('7d').refine(n=>n<=2592000),
   }).refine(jwt => jwt.accessSecret !== jwt.refreshSecret, 'Use distinct signing keys'),
   logging: z.object({
     level: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),

@@ -18,7 +18,10 @@ export class AppError extends Error {
 }
 
 export class ValidationError extends AppError {
-  constructor(message: string, public readonly fields?: Record<string, string[]>) {
+  constructor(
+    message: string,
+    public readonly fields?: Record<string, string[]>
+  ) {
     super(message, 400, 'VALIDATION_ERROR', { fields });
   }
 }
@@ -53,24 +56,27 @@ export class ConflictError extends AppError {
 }
 
 export class BusinessRuleError extends AppError {
-  constructor(message: string, public readonly rule?: string, metadata?: Record<string, unknown>) {
+  constructor(
+    message: string,
+    public readonly rule?: string,
+    metadata?: Record<string, unknown>
+  ) {
     super(message, 422, 'BUSINESS_RULE_VIOLATION', { rule, ...metadata });
   }
 }
 
 export class RateLimitError extends AppError {
-  constructor(message = 'Too many requests', public readonly retryAfter?: number) {
+  constructor(
+    message = 'Too many requests',
+    public readonly retryAfter?: number
+  ) {
     super(message, 429, 'RATE_LIMITED', { retryAfter });
   }
 }
 
 export class InsufficientFundsError extends BusinessRuleError {
-  constructor(available: number, required: number) {
-    super(
-      `Insufficient funds: available ${available}, required ${required}`,
-      'sufficient_balance',
-      { available, required }
-    );
+  constructor() {
+    super('Insufficient funds', 'sufficient_balance');
     this.name = 'InsufficientFundsError';
   }
 }
@@ -90,8 +96,8 @@ export class WalletClosedError extends BusinessRuleError {
 }
 
 export class IdempotencyError extends ConflictError {
-  constructor(key: string, existingResponse?: unknown) {
-    super(`Idempotency key already used: ${key}`, { key, existingResponse });
+  constructor() {
+    super('Idempotency key already used');
     this.name = 'IdempotencyError';
   }
 }

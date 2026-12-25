@@ -36,7 +36,7 @@ export async function admitPayment(userId: string, input: TransferInput) {
   const source = result.rows[0];
   if (!source) throw new NotFoundError('Source wallet');
   if (!source.matches || (source.description?.trim() || undefined) !== input.description) {
-    throw new IdempotencyError(input.idempotencyKey);
+    throw new IdempotencyError();
   }
   return source.id;
 }

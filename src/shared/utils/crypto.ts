@@ -34,65 +34,20 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
   return bcrypt.compare(password, hash);
 }
 
-/**
- * JWT token payload interface.
- */
-export interface JwtPayload {
-  sub: string; // user ID
-  email: string;
-  type: 'access' | 'refresh';
-  iat?: number;
-  exp: number;
-  version: number;
+const claims = z.object({
+  sub: z.string().uuid(),
+  sid: z.string().uuid(),
+  email: z.string().email(),
+  version: z.number().int().nonnegative().max(2147483647),
+  type: z.literal('access'),
+  exp: z.number().int(),
+});
+export type JwtPayload = z.infer<typeof claims>;
+export function generateAccessToken(userId: string, email: string, version: number, sid: string) {
+  return jwt.sign({ sub: userId, email, version, sid, type: 'access' }, config.jwt.accessSecret, {
+    expiresIn: config.jwt.accessExpiry,
+  });
 }
-
-/**
- * Generate a JWT access token (short-lived).
- * @param userId - User UUID
- * @param email - User email
- * @returns Signed JWT string
- */
-export function generateAccessToken(userId: string, email: string, version: number): string {
-  return jwt.sign(
-    { sub: userId, email, version, type: 'access' },
-    config.jwt.accessSecret,
-    { expiresIn: config.jwt.accessExpiry }
-  );
-}
-
-/**
- * Generate a JWT refresh token (long-lived).
- * @param userId - User UUID
- * @param email - User email
- * @returns Signed JWT string
- */
-export function generateRefreshToken(userId: string, email: string, version: number): string {
-  return jwt.sign(
-    { sub: userId, email, version, type: 'refresh' },
-    config.jwt.refreshSecret,
-    { expiresIn: config.jwt.refreshExpiry }
-  );
-}
-
-/**
- * Verify and decode a JWT token.
- * @param token - JWT string
- * @param type - Expected token type ('access' or 'refresh')
- * @returns Decoded payload if valid
- * @throws Error if token is invalid, expired, or wrong type
- */
-export function verifyToken(token: string, type: 'access' | 'refresh'): JwtPayload {
-  const secret = type === 'access' ? config.jwt.accessSecret : config.jwt.refreshSecret;
-
-  const decoded = jwt.verify(token, secret, { algorithms: ['HS256'] });
-  const payload = z.object({
-    sub: z.string().uuid(),
-    email: z.string().email(),
-    type: z.enum(['access', 'refresh']),
-    version: z.number().int().nonnegative().max(2147483647),
-    exp: z.number().int(),
-    iat: z.number().int().optional(),
-  }).parse(decoded);
-  if (payload.type !== type) throw new Error('Wrong token type');
-  return payload;
+export function verifyToken(token: string) {
+  return claims.parse(jwt.verify(token, config.jwt.accessSecret, { algorithms: ['HS256'] }));
 }

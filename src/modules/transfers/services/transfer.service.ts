@@ -26,7 +26,7 @@ import {
   type FailureCode,
 } from '../repositories/payment.repository.js';
 
-function rejection(code: FailureCode, amount: number, available?: number) {
+function rejection(code: FailureCode, available?: number) {
   switch (code) {
     case 'missing':
       return new NotFoundError('Destination wallet');
@@ -38,7 +38,7 @@ function rejection(code: FailureCode, amount: number, available?: number) {
       return new BusinessRuleError('Transfer exceeds supported balance range');
     case 'insufficient':
       if (available === undefined) throw new Error('Missing rejection snapshot');
-      return new InsufficientFundsError(available, amount);
+      return new InsufficientFundsError();
   }
 }
 
@@ -58,7 +58,6 @@ async function processPayment(userId: string, input: TransferInput) {
       if (!payment.failure_code) throw new Error('Missing failure reason');
       return rejection(
         payment.failure_code,
-        input.amountPaise,
         payment.available === null ? undefined : parseBalance(payment.available)
       );
     }
@@ -66,7 +65,7 @@ async function processPayment(userId: string, input: TransferInput) {
     // Return the decision so the wrapper commits it before Express receives the error.
     async function reject(failure: FailureCode, available?: number) {
       await resolvePayment(client, sourceId, input.idempotencyKey, { failure, available });
-      return rejection(failure, input.amountPaise, available);
+      return rejection(failure, available);
     }
     if (!destination) return reject('missing');
     if (source.id === destination.id) return reject('self');
