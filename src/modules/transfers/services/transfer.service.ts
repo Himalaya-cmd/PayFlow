@@ -1,3 +1,4 @@
+import { allowedByPolicy } from '../repositories/fraud.repository.js';
 import { withTransaction } from '../../../shared/database/index.js';
 import {
   InsufficientFundsError,
@@ -28,6 +29,8 @@ import {
 
 function rejection(code: FailureCode, available?: number) {
   switch (code) {
+    case 'risk':
+      return new AppError('Payment declined by policy', 422, 'PAYMENT_BLOCKED');
     case 'missing':
       return new NotFoundError('Destination wallet');
     case 'self':
@@ -67,6 +70,7 @@ async function processPayment(userId: string, input: TransferInput) {
       await resolvePayment(client, sourceId, input.idempotencyKey, { failure, available });
       return rejection(failure, available);
     }
+    if (!(await allowedByPolicy(client, sourceId, input))) return reject('risk');
     if (!destination) return reject('missing');
     if (source.id === destination.id) return reject('self');
     if (source.currency !== destination.currency) return reject('currency');

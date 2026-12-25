@@ -3,7 +3,7 @@ import { query } from '../../../shared/database/index.js';
 import { IdempotencyError, NotFoundError } from '../../../shared/errors/index.js';
 import type { TransferInput } from '../validation/transfer.schema.js';
 
-export type FailureCode = 'missing' | 'self' | 'currency' | 'insufficient' | 'overflow';
+export type FailureCode = 'missing' | 'self' | 'currency' | 'insufficient' | 'overflow' | 'risk';
 
 interface Payment {
   state: 'pending' | 'completed' | 'failed';
