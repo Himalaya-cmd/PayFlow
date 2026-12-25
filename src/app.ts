@@ -10,6 +10,7 @@ import { AppError } from './shared/errors/index.js';
 import authRoutes from './modules/auth/routes/auth.routes.js';
 import walletRoutes from './modules/wallets/routes/wallet.routes.js';
 import transferRoutes from './modules/transfers/routes/transfer.routes.js';
+import notificationRoutes from './modules/notifications/routes.js';
 
 export function createApp(): Application {
   const app = express();
@@ -35,6 +36,7 @@ export function createApp(): Application {
   app.use('/api/v1/auth', authRoutes);
   app.use('/api/v1/wallet', walletRoutes);
   app.use('/api/v1/transfers', transferRoutes);
+  app.use('/api/v1/notifications', notificationRoutes);
 
   // 404 handler
   app.use((_req: Request, res: Response) => {

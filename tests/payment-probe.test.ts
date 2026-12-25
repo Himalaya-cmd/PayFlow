@@ -38,8 +38,11 @@ it('resumes an admitted payment after losing the first execution attempt', async
   const retries = await Promise.all(Array.from({ length: 5 }, () => send(a, b, 10)));
   expect(retries.map(r => r.status)).toEqual([201, 201, 201, 201, 201]);
   for (const res of retries) expect(res.body).toEqual(retries[0].body);
-  expect((await query('SELECT aggregate_id,amount_paise,published_at FROM payment_outbox')).rows)
-    .toEqual([{ aggregate_id: retries[0].body.transactionId, amount_paise: '10', published_at: null }]);
+  expect(
+    (await query('SELECT aggregate_id,amount_paise,published_at FROM payment_outbox')).rows
+  ).toEqual([
+    { aggregate_id: retries[0].body.transactionId, amount_paise: '10', published_at: null },
+  ]);
   await checkState(a, b, 90, 10, 1);
 });
 
@@ -203,7 +206,9 @@ it('rolls back a payment when the deferred commit check refuses completion', asy
   const before = await query('SELECT event_id FROM payment_outbox ORDER BY event_id');
   try {
     await send(a, b, 10).expect(503);
-    expect((await query('SELECT event_id FROM payment_outbox ORDER BY event_id')).rows).toEqual(before.rows);
+    expect((await query('SELECT event_id FROM payment_outbox ORDER BY event_id')).rows).toEqual(
+      before.rows
+    );
     expect(await records(a)).toMatchObject([{ state: 'pending', transaction_id: null }]);
     await checkState(a, b, 100, 0, 0);
   } finally {
