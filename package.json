@@ -7,6 +7,11 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "dev": "tsx watch src/index.ts",
+    "events:setup": "tsx src/cli/events.ts setup",
+    "events:status": "tsx src/cli/events.ts status",
+    "events:replay": "tsx src/cli/events.ts replay",
+    "worker:outbox": "tsx src/cli/events.ts outbox",
+    "worker:notifications": "tsx src/cli/events.ts notifications",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "eslint src --ext .ts",
@@ -25,6 +30,7 @@
   ],
   "license": "MIT",
   "dependencies": {
+    "@platformatic/kafka": "2.24.0",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
     "dotenv": "^16.4.5",
@@ -56,6 +62,6 @@
     "vitest": "^2.0.0"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.22.0 <23 || >=24.6.0"
   }
 }
