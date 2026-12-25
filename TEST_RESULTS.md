@@ -1,3 +1,60 @@
+# M4 verification
+
+**93 passed across 12 files, zero failures and zero skips** in the final
+full run. Windows, Node 24.18.0, Vitest 2.1.9, Compose PostgreSQL 16 and
+Apache Kafka 4.3.0 in KRaft mode. Commands used npm.cmd on PowerShell.
+The original 86 tests remain in the suite.
+
+| Command or check | Observed result |
+| --- | --- |
+| M3 baseline at 8133fcf | Clean main, 11 applied migrations, build and lint passed, 86/86 tests in 45.88 s |
+| `docker compose up -d --wait kafka` | New broker healthy. Existing PostgreSQL service and volume preserved |
+| `npm run db:migrate` | Applied V012 and V013. Second run found no pending migrations |
+| `npm run db:migrate:status` | 13 applied, zero pending |
+| `npm run events:setup` | Created local payment topic. Compiled setup command also succeeded on the existing topic |
+| `npm run events:status` and compiled status | No backlog or dead letters on development database |
+| `npm run build` and `npm run lint` | Both passed. TypeScript and ESLint cover src |
+| `npm test -- tests/payment-upgrade.test.ts tests/payment-probe.test.ts` | 11 passed, including upgrade without retroactive events and rollback with no completion |
+| `npm test -- tests/kafka.test.ts` | Initial five cases failed. All five passed after the readiness fix. Sixth case included in final run |
+| `PAYFLOW_BROKER_DRILL=1` with `npm test -- tests/kafka-outage.test.ts` | Live broker stopped and restarted twice. First run passed in 32.74 s. Same-producer drill passed in 30.69 s |
+| `npm test` | 93/93 passed in 52.84 s including all financial concurrency, ledger and reconciliation tests |
+| `git diff --check` | Passed. Windows line-ending conversion notices only |
+
+### Failure evidence and fixes
+
+Topic creation returned before the broker could reliably serve metadata.
+The first run included UNKNOWN_TOPIC_OR_PARTITION and unconfirmed publishes.
+Setup now polls for partition leaders with a deadline. The original method
+references and asynchronous cleanup also failed lint. Arrow callbacks and
+explicit awaited cleanup fixed these issues.
+
+- A separate publisher process exited after an actual Kafka acknowledgement
+  and before its SQL acknowledgement. The test advanced the lease deadline
+  in its isolated database, rejected a stale owner, and verified the same
+  partition's next offset produced only a duplicate outcome.
+- A simulated offset failure after durable notification insertion forced a
+  fresh consumer to see the original offset. The receiving user saw one
+  notification. Unauthenticated, sending and unrelated users were denied.
+- Two publishers overlapped with six distinct events. A separate SQL NOWAIT
+  probe acquired each row during publication. All six were delivered. The
+  ledger and wallet checks agreed.
+- Malformed JSON, an unsupported schema and an altered amount went to
+  quarantine. A temporarily unavailable quarantine table prevented offset
+  advancement. Failure metadata omitted the injected private field.
+- A PostgreSQL trigger counted three failed inserts before quarantine.
+  Two controlled replays yielded one receipt. A separate one-time failure
+  succeeded on attempt two. Five concurrent inserts for one event yielded
+  one creation and four duplicate outcomes.
+- Normal runs use a disconnected bootstrap socket followed by live Kafka.
+  The separate live drill stopped only the new Kafka container, observed a
+  committed transfer and one unpublished row, restarted Kafka and consumed
+  that event. The second drill reused the producer across the outage.
+
+The test role needs CREATEDB and topic administration on the local broker.
+The live drill is operator-controlled. See [recovery](LEARNING_NOTES.md#18-recovery-and-replay).
+This single-replica setup does not test multi-broker failover or permanent
+disk loss. Vitest still emits its Vite CommonJS deprecation warning.
+
 # M3 verification
 
 The full run passed **86 tests across 10 files** on PostgreSQL 16.15. All suites

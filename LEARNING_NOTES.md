@@ -6,7 +6,7 @@ files open. [DECISIONS.md](DECISIONS.md) records the trade-offs.
 
 ## 1. Run a local copy
 
-Use Node.js 20 or newer, npm, Docker Compose and a local PostgreSQL role allowed
+Use Node.js 24.6+ or 22.22+ on the 22.x line, npm, Docker Compose and a local PostgreSQL role allowed
 to create databases. Run commands from the repository root. If you already have a
 working local .env, keep it private. For a fresh checkout, copy .env.example to .env using
 the names below. Use a new database password and two independent random JWT keys.
@@ -22,13 +22,17 @@ history, screenshots and Git.
 | JWT_ACCESS_EXPIRY, JWT_REFRESH_EXPIRY | Defaults 15m and 7d. Positive integer plus s, m, h or d |
 | NODE_ENV, PORT | development and 3000 by default |
 | LOG_LEVEL, LOG_PRETTY | info and false by default |
+| KAFKA_PORT | Loopback port for the broker. Default 9092 |
+| KAFKA_TOPIC | payflow.payments.v1 |
+| KAFKA_GROUP | payflow.notifications.v1 |
 
 ```sh
 npm ci
-docker compose up -d postgres
+docker compose up -d --wait postgres kafka
 docker compose ps
 npm run db:migrate
 npm run db:migrate:status
+npm run events:setup
 npm run build
 npm run lint
 npm test
@@ -54,18 +58,21 @@ src/
   index.ts                    process startup
   app.ts                      middleware, routes, error conversion
   cli/migrate.ts              migration command
+  cli/events.ts               topic setup, workers, status and controlled replay
   modules/
     auth/                     account, login, JWT middleware and profile
     wallets/                  owner reads and balance conversion
     transfers/                payment, scoped replay and participant history
+    notifications/            delivery, simulated receipts and owner-only reads
   shared/
     config/                   dotenv and Zod startup checks
     database/                 pool, transactions, migration runner
+    events/                   event shape, client factories and broker settings
     errors/  logging/         HTTP error classes and Pino
     middleware/               validation and Express async wrapper
     utils/crypto.ts           password and token operations
 migrations/                   ordered database changes
-tests/                        HTTP and PostgreSQL verification
+tests/                        HTTP, PostgreSQL and Kafka verification
 ```
 
 A route chooses the order of middleware. A controller reads the validated request
@@ -582,3 +589,194 @@ npm test -- tests/payment-probe.test.ts
 npm test -- tests/payment-upgrade.test.ts
 npm test -- tests/reconciliation.test.ts
 ```
+
+## 16. M4 · From payment to notification
+
+Imagine A pays B 1,500 paise. The sender receives a 201 response after the
+database commits. The recipient might see an empty notification list for a
+moment. These two observations are compatible. The payment is final while
+the notification can still be in transit.
+
+```text
+HTTP POST /api/v1/transfers
+  -> processPayment on one checked-out PostgreSQL client
+     BEGIN
+       lock both wallets and the admitted request
+       debit A, credit B, write the ledger pair
+       complete the transaction and payment request
+       V012 trigger inserts one payment_outbox row
+     COMMIT ----------------------------------------> sender receipt
+       |
+       v
+  worker:outbox ---- claim rows, release locks
+       |                  ^
+       | produce          | after ACK, mark published by lease ID
+       v                  |
+  Kafka topic payflow.payments.v1
+       |
+       v
+  worker:notifications ---- validate and check against PostgreSQL
+       |                       |
+       |                       +--> invalid or exhausted -> dead letter
+       +--> INSERT notifications ON CONFLICT DO NOTHING
+       |
+       +--> commit Kafka offset after either durable outcome
+
+  GET /api/v1/notifications -> authenticated recipient's rows
+```
+
+A transactional outbox is a database table of messages waiting to be sent.
+PostgreSQL rolls back the insert along with a failed financial commit. An
+independent publisher cannot see that uncommitted row. If the broker is
+unavailable, the payment can still commit. If PostgreSQL cannot save the
+outbox row, the payment must roll back. Try tracing the deferred failure
+in tests/payment-probe.test.ts before looking at the HTTP response.
+
+Read migrations/V012__payment_outbox.sql alongside resolvePayment in
+payment.repository.ts. A replay takes the existing completed branch and
+performs no second transition. The unique transaction reference is another
+guard against a second logical event. The event ID remains constant across
+delivery attempts. A lease ID belongs to just one attempt.
+
+Here is an illustrative wire value. Compare it with envelope in
+src/shared/events/payment.ts. This is the complete set of allowed fields.
+
+```json
+{
+  "eventId": "34998067-b51b-4149-bbf7-619900115edf",
+  "eventType": "payment.completed",
+  "schemaVersion": 1,
+  "aggregateId": "2c4eeded-2410-4975-817a-852d56e53fde",
+  "occurredAt": "2026-12-25T12:00:00.000Z",
+  "payload": { "amountPaise": 1500 }
+}
+```
+
+The aggregate is the payment transaction being described. The event ID
+identifies the fact that it completed. The schema version tells readers
+which fields to expect. Zod checks data at runtime since a TypeScript type
+cannot guarantee the contents of a network message. The consumer matches
+the event with the saved amount and timestamp, then looks up B through
+the destination wallet. There is no recipient address for a producer to override.
+
+## 17. Kafka fundamentals and competing workers
+
+A broker stores records. KRaft manages cluster metadata. The local container
+runs both roles. A topic is a named stream split into partitions. Each
+partition is an append-only sequence with its own numbered positions
+called offsets. Reading leaves records available until retention removes
+them. A group records how far its consumers have progressed.
+
+```text
+                     payflow.payments.v1
+partition 0   [0] [1] [2]           -> group member A
+partition 1   [0] [1] [2] [3]       -> group member B
+partition 2   [0] [1]               -> group member A
+```
+
+A consumer group assigns a partition to one member at a time. Rebalancing
+redistributes work as members join and leave. A fourth member would have
+no partition in this three-partition example. A different group has its own
+positions. All notification instances should share the same KAFKA_GROUP.
+The transaction UUID is the Kafka key. With unchanged partitioning, retries
+for that transaction go to the same partition. Two payments from A may
+land on different partitions. Always use the ledger for financial history.
+
+The publishers coordinate in PostgreSQL independently of consumer groups.
+Open src/modules/transfers/outbox.ts and trace one batch.
+
+1. The due index locates unpublished work. FOR UPDATE SKIP LOCKED lets a
+   second publisher select other rows instead of waiting on the first.
+2. The UPDATE assigns fresh lease UUIDs and deadlines. The statement commits
+   before the network call, freeing its connection and locks.
+3. The producer sends each message with all in-sync replica acknowledgements
+   requested. If no acknowledgement is confirmed, ready_at schedules a retry.
+4. The final UPDATE must match the event ID and current lease ID. A delayed
+   result from an old worker cannot overwrite the next worker's claim.
+5. If a process disappears, the next claim can take over after the deadline.
+
+Suppose Kafka accepts the first copy at partition 1 offset 17. The publisher
+exits before updating PostgreSQL. A replacement sends the same event at
+offset 18. This is **at-least-once delivery**. Both offsets describe one
+business event. Deduplicating by offset would create two notifications.
+
+In src/modules/notifications/repository.ts, persistNotification uses the
+event ID as the notification primary key. Concurrent inserts contend on the
+same unique index. One wins and the others do nothing. The receipt itself is
+the durable record that processing succeeded. Keep it for as long as replays
+are possible. A process-local Set would forget every ID on restart.
+
+In consumer.ts, autocommit is disabled. The client message.commit() stores
+the next position for that partition. After handling offset 17, the group
+resumes at 18. A crash between the PostgreSQL insert and the offset commit
+may repeat 17. The same unique key protects both crash windows.
+
+## 18. Recovery and replay
+
+Use the setup commands in section 1. Start both workers in separate terminals
+alongside the API. The default topic has three partitions. Use the same
+KAFKA_PORT in Compose and the workers. Stop workers with Ctrl+C.
+
+```sh
+npm run worker:outbox
+npm run worker:notifications
+npm run events:status
+```
+
+| Observation | What to check |
+| --- | --- |
+| Unpublished count and oldest age rising | Check worker logs, topic setup and broker health. Wait for retry or lease expiry |
+| Published without a notification | Allow for normal lag, check group and dead letters, then investigate retention |
+| invalid_event | Check the schema version, JSON and allowed fields |
+| unknown_completion | Compare the event ID, transaction, timestamp and amount with the authoritative row |
+| retries_exhausted | Check PostgreSQL availability, migrations and permissions before replay |
+| Neither receipt nor quarantine can be saved | The offset stays uncommitted. Restore storage and watch the worker rejoin |
+
+Use a restricted database session for investigation. Never print raw broker
+data, auth tokens or account details to logs.
+
+```sql
+BEGIN READ ONLY;
+SELECT topic, partition_id, record_offset, event_id, aggregate_id, reason,
+       value_sha256, created_at
+FROM notification_dead_letters ORDER BY created_at DESC LIMIT 20;
+
+SELECT o.event_id, o.aggregate_id, o.published_at
+FROM payment_outbox o LEFT JOIN notifications n USING (event_id)
+WHERE o.published_at IS NOT NULL AND n.event_id IS NULL
+ORDER BY o.published_at LIMIT 20;
+COMMIT;
+```
+
+1. Verify the cause and fix it. Use the topic, partition, offset and digest
+   for correlation. A malformed record may have no usable UUID. Investigate
+   it within Kafka retention. Never invent a payment or guess an ID.
+2. Confirm the original published event in the authoritative database.
+   For one verified event, run `npm run events:replay -- EVENT_UUID` using
+   its actual UUID. This local operator command sends the saved envelope
+   with the original ID. It does not call the transfer endpoint.
+3. Confirm a single recipient row and check the worker logs. The dead letter
+   stays as evidence. A repeated replay can add Kafka records but leaves
+   the receipt count unchanged. Never delete ledger rows or reset offsets
+   to repair a single message.
+
+### Read the tests as failure scenarios
+
+```sh
+npm test -- tests/kafka.test.ts tests/kafka-outage.test.ts
+```
+
+The ordinary suite isolates the failed connection on an unavailable socket
+and then delivers through the real broker. For a live outage exercise, use
+only a dedicated local Compose broker with no other users. Stop the workers.
+In PowerShell run `docker compose stop kafka`, set
+`$env:PAYFLOW_BROKER_DRILL='1'` and run
+`npm test -- tests/kafka-outage.test.ts`. When the test confirms the offline
+transfer, run `docker compose up -d --wait kafka` in a second terminal.
+The same producer retries after recovery. Restore the broker even if the
+test fails and clear the setting with `Remove-Item Env:PAYFLOW_BROKER_DRILL`.
+Never remove either volume.
+
+**Interview question.** Why can a notification arrive before published_at
+is set? Kafka may expose the record to a consumer before the publisher's
+next SQL statement. Consumer validation must allow this ordering.

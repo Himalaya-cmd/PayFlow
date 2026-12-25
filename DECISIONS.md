@@ -166,3 +166,93 @@ The current bounded protocol uses a second trip to the database for durable
 admission. It keeps wallet lock order consistent and avoids a lease or timeout
 for abandoned work. Pending requests persist until a matching client returns.
 Funds stay available for other payments until an execution acquires both locks.
+
+## M4 · Delivering payment completions
+
+### Boundary and event identity
+
+A direct Kafka send inside the transfer would hold financial locks during network
+I/O. A send immediately after commit could be lost on a process exit. V012 adds
+an AFTER UPDATE trigger on the existing protected transition to completed. The
+insert shares the payment transaction, including deferred commit checks. Failure
+to enqueue aborts that transaction. The worker sees only committed rows.
+
+Each new completed request references one unique transaction. The outbox has a
+unique foreign key to that reference and its own event UUID. Delivery metadata
+can change under lease, while the envelope fields stay immutable. Published rows
+are retained for controlled replay. Backfilling old events would notify users of
+historical transfers. The migration deliberately leaves them alone. Business
+rejections remain synchronous sender decisions. A receiver has no payment to
+acknowledge in that case.
+
+The strict version 1 envelope carries eventId, eventType, schemaVersion,
+aggregateId (transaction UUID), occurredAt (UTC milliseconds) and payload.amountPaise.
+The monetary bound stays within safe integers. The consumer verifies these fields
+against PostgreSQL and derives the owner through the destination wallet. This
+couples notification processing to the same database and prevents message fields
+from redirecting receipts. No passwords, contact information, descriptions,
+payment keys, tokens or balance snapshots travel in this envelope.
+
+### Local transport and lifecycle
+
+Use the [Apache Kafka image](https://kafka.apache.org/quickstart/) pinned to
+4.3.0 with combined KRaft controller and broker, explicit topic creation,
+three partitions and replication factor one. Local Node workers connect on
+127.0.0.1. The internal listener serves Compose. The development broker has no
+TLS or ACLs. Never expose it to an untrusted network. A named Kafka volume
+survives restarts separately from PostgreSQL.
+
+Use [@platformatic/kafka](https://github.com/platformatic/kafka) 2.24.0 for
+its TypeScript interfaces, explicit producer acknowledgements and
+[manual consumer commits](https://github.com/platformatic/kafka/blob/main/docs/consumer.md).
+A librdkafka binding would add a native client distribution to support on Windows.
+The chosen package raises the supported Node floor. Use Node 24.6+ or 22.22+
+on the 22.x line. Kafka configuration loads only in the event processes.
+Running separate commands keeps the shared schema, repository and domain modules
+in one deployable codebase. SIGINT and SIGTERM stop polling and allow current
+work to finish before closing clients and the pool. An abrupt exit relies on
+leases and offset recovery.
+
+### Delivery and ordering
+
+One SQL statement claims eight eligible rows by default with SKIP LOCKED.
+Each new lease changes its UUID and lasts 60 seconds on the database clock.
+Broker writes run concurrently outside that statement. The producer requests
+all in-sync replicas and checks for an assigned offset. At replication factor
+one this is only one copy. The final update compares the lease token so an
+old publisher cannot complete a replacement claim. Delivery is **at least once**.
+Loss or uncertainty of either acknowledgement can produce duplicates.
+
+The client has two retries per operation. Unconfirmed publication stays in
+PostgreSQL with delay 1, 2, 4 seconds and so on capped at 300 seconds.
+Retain the intent through prolonged outages. Worker operation failures back
+off to 30 seconds. Surface overdue events via events:status and logs.
+A transaction UUID key groups retries on the same partition with a stable
+partition count and partitioner. Kafka orders appends within a partition.
+Concurrent publishers, expired leases and retries can reorder distinct payments.
+No wallet-wide, global or financial commit order is inferred.
+
+### Inbox, failures and recovery
+
+The notification primary key is the event ID. One INSERT SELECT with conflict
+handling verifies a real event, selects the recipient and stores both the receipt
+and deduplication marker. A separate inbox table would duplicate this identity.
+The consumer can run before the publisher records its acknowledgement. Requiring
+published_at at this point would reject valid messages.
+
+Process messages sequentially with automatic offset commits disabled. Resume
+from committed offsets, falling back to earliest retained data. Malformed,
+unsupported and mismatched records go directly to PostgreSQL quarantine.
+Transient notification failures get three tries with 100 and 200 ms waits.
+After exhaustion, keep a dead letter. If neither table can be written, close
+the stream and rejoin after backoff. Never advance past an unhandled record.
+
+V013 uses topic, partition and offset for quarantine identity because invalid
+records may lack event IDs. Keep valid UUIDs, a fixed reason, time, original
+location and content digest. Untrusted raw values remain subject to Kafka
+retention. Avoid copying arbitrary secrets into logs or PostgreSQL. Keep topic
+names unique across recreations. Replay uses the retained outbox by UUID and
+preserves the dead-letter audit row. See the [runbook](LEARNING_NOTES.md#18-recovery-and-replay).
+Single-node disk loss or consumer downtime beyond retention requires operator
+review of published events without receipts. There is no cross-system atomic
+commit or guarantee of exactly-once Kafka delivery.
