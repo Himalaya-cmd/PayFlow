@@ -8,11 +8,14 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-const expiry = z.string().regex(/^[1-9]\d{0,5}[smhd]$/).transform(value => {
-  const seconds = { s: 1, m: 60, h: 3600, d: 86400 };
-  const unit = value.slice(-1) as keyof typeof seconds;
-  return Number(value.slice(0, -1)) * seconds[unit];
-});
+const expiry = z
+  .string()
+  .regex(/^[1-9]\d{0,5}[smhd]$/)
+  .transform(value => {
+    const seconds = { s: 1, m: 60, h: 3600, d: 86400 };
+    const unit = value.slice(-1) as keyof typeof seconds;
+    return Number(value.slice(0, -1)) * seconds[unit];
+  });
 
 const configSchema = z.object({
   nodeEnv: z.enum(['development', 'test', 'production']).default('development'),
@@ -24,15 +27,20 @@ const configSchema = z.object({
     user: z.string().min(1).default('payflow'),
     password: z.string().min(1),
   }),
-  jwt: z.object({
-    accessSecret: z.string().trim().min(32, 'JWT access secret must be at least 32 characters'),
-    refreshSecret: z.string().trim().min(32, 'JWT refresh secret must be at least 32 characters'),
-    accessExpiry: expiry.default('15m').refine(n=>n<=900),
-    refreshExpiry: expiry.default('7d').refine(n=>n<=2592000),
-  }).refine(jwt => jwt.accessSecret !== jwt.refreshSecret, 'Use distinct signing keys'),
+  jwt: z
+    .object({
+      accessSecret: z.string().trim().min(32, 'JWT access secret must be at least 32 characters'),
+      refreshSecret: z.string().trim().min(32, 'JWT refresh secret must be at least 32 characters'),
+      accessExpiry: expiry.default('15m').refine(n => n <= 900),
+      refreshExpiry: expiry.default('7d').refine(n => n <= 2592000),
+    })
+    .refine(jwt => jwt.accessSecret !== jwt.refreshSecret, 'Use distinct signing keys'),
   logging: z.object({
     level: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
-    pretty: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
+    pretty: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform(value => value === 'true'),
   }),
 });
 
@@ -60,11 +68,19 @@ const rawConfig = {
   },
 };
 
-const result = configSchema.safeParse(rawConfig);
+// Non-HTTP workers and migration commands need no API signing or refresh keys.
+const result = configSchema.omit({ jwt: true }).safeParse(rawConfig);
+const credentials = configSchema.shape.jwt.safeParse(rawConfig.jwt);
 
 if (!result.success) {
   const errors = result.error.issues.map(i => `${i.path.join('.')}: invalid setting`).join('\n');
   throw new Error(`Config validation failed:\n${errors}`);
 }
 
-export const config = result.data;
+export const config: Config = {
+  ...result.data,
+  get jwt() {
+    if (!credentials.success) throw new Error('Invalid API signing secrets or token lifetimes');
+    return credentials.data;
+  },
+};

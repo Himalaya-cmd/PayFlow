@@ -14,6 +14,8 @@ import transferRoutes from './modules/transfers/routes/transfer.routes.js';
 import notificationRoutes from './modules/notifications/routes.js';
 
 export function createApp(): Application {
+  // Validate HTTP-only secrets before accepting traffic.
+  void config.jwt;
   const app = express();
 
   app.disable('x-powered-by');

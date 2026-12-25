@@ -1,0 +1,21 @@
+-- Run as the schema object owner after migrations, in the PayFlow database.
+-- Explicit grants for new runtime roles. No schema ownership, DDL or TRUNCATE.
+GRANT SELECT, INSERT ON users, auth_sessions, session_refresh, request_limits,
+  transactions, ledger_entries, payment_requests TO payflow_api;
+GRANT UPDATE(password_hash,token_version) ON users TO payflow_api;
+GRANT UPDATE(revoked_at,reason) ON auth_sessions TO payflow_api;
+GRANT UPDATE(consumed_at) ON session_refresh TO payflow_api;
+GRANT UPDATE(hits,resets_at) ON request_limits TO payflow_api;
+GRANT SELECT, INSERT(user_id,currency), UPDATE(balance,updated_at) ON wallets TO payflow_api;
+GRANT UPDATE(status,completed_at) ON transactions TO payflow_api;
+GRANT UPDATE(state,transaction_id,failure_code,available) ON payment_requests TO payflow_api;
+GRANT INSERT, SELECT(rule) ON fraud_decisions TO payflow_api;
+-- Trigger inserts for opening funds and outbox completions.
+GRANT INSERT ON wallet_openings, payment_outbox TO payflow_api;
+GRANT SELECT(event_id,aggregate_id,amount_paise) ON payment_outbox TO payflow_api;
+GRANT SELECT ON notifications TO payflow_api;
+
+GRANT SELECT, UPDATE(lease_id,ready_at,attempts,published_at) ON payment_outbox TO payflow_worker;
+GRANT SELECT(transaction_id,destination_wallet_id,amount) ON payment_requests TO payflow_worker;
+GRANT SELECT(id,user_id) ON wallets TO payflow_worker;
+GRANT SELECT, INSERT ON notifications, notification_dead_letters TO payflow_worker;

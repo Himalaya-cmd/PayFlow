@@ -7,6 +7,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "dev": "tsx watch src/index.ts",
+    "demo:wallet": "tsx src/cli/demo.ts",
     "events:setup": "tsx src/cli/events.ts setup",
     "events:status": "tsx src/cli/events.ts status",
     "events:replay": "tsx src/cli/events.ts replay",

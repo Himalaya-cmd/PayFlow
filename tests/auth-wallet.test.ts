@@ -146,7 +146,13 @@ it('requires access credentials', async () => {
 });
 
 it('rejects invalid, expired, incomplete and wrong-purpose tokens', async () => {
-  const claims = { version: 0, sub: userId, email: account.email, type: 'access' };
+  const claims = {
+    version: 0,
+    sid: (jwt.decode(access) as jwt.JwtPayload)['sid'],
+    sub: userId,
+    email: account.email,
+    type: 'access',
+  };
   const expired = jwt.sign(claims, config.jwt.accessSecret, { expiresIn: -1 });
   const incomplete = jwt.sign(claims, config.jwt.accessSecret);
   for (const token of ['invalid', expired, incomplete, refresh]) {
