@@ -139,6 +139,9 @@ without editing files that other developers already applied.
 | V006 | Unique index on lower(email) for normalized lookup and concurrent inserts |
 | V007 | Token version and missing legacy wallets |
 | V008 | Scoped payment keys, safe bounds and commit-time ledger checks |
+| V009 | Durable requests and protected final decisions |
+| V010 | Wallet opening amounts recorded at creation |
+| V011 | Read-only reconciliation of balances, pairs and payment terms |
 
 ```text
 users.id 1 ─── 0..1 wallets.user_id
@@ -325,7 +328,7 @@ V007 creates zero-balance wallets for older accounts missing one. The unique
 user_id prevents a second wallet. GET /wallet now only reads. For an ID-specific
 lookup the SQL checks both owner and wallet ID. A missing or foreign row gives 404.
 
-## 11. Follow an M2 transfer
+## 11. Follow a transfer through M3
 
 Read src/modules/transfers/validation/transfer.schema.ts, then the route,
 controller, service and repository. The lock query is in the wallet repository.
@@ -350,17 +353,18 @@ normalizes blank descriptions to absent. This makes uppercase self-transfers
 and conflicting retries detectable.
 
 ```text
-authenticate -> validate -> BEGIN at READ COMMITTED
-  -> lock owned wallet and destination in database UUID order
-  -> look up key within the locked source wallet
-       match      -> read immutable debit snapshot -> return original receipt
-       conflict   -> roll back -> 409
-       unused     -> check destination, currency, funds and range
-                  -> insert pending transaction
-                  -> debit source and write debit entry
-                  -> credit destination and write credit entry
-                  -> mark completed
-  -> deferred SQL checks at COMMIT -> release -> HTTP 201
+authenticate -> normalize -> commit reservation or match existing terms
+  -> conflict -> 409
+  -> BEGIN at READ COMMITTED
+     -> lock participating wallets in UUID order
+     -> lock the request and read its current state
+          completed -> retrieve the original debit snapshot
+          failed    -> retrieve the rejection
+          pending   -> check recipient, currency, funds and range
+                       rejected -> save failure and commit
+                       accepted -> post both wallet updates and both entries
+                                -> complete transaction and request
+  -> commit with deferred checks -> release client -> send outcome
 ```
 
 The sender receives the original transaction ID and their own balances.
@@ -444,7 +448,7 @@ receives 201. Retrying with the same key and same normalized payment returns the
 stored payment. The debit snapshot gives the original after balance. Adding
 the amount with BigInt reconstructs the original before balance exactly, even
 after more spending. Reusing that key with changed details returns 409. Each
-sender has a separate key space. A rolled-back payment leaves the key free.
+sender has a separate key space. After admission, a rollback leaves the key bound to the original terms.
 A client unsure of the outcome should retain the original key and parameters.
 
 Run the focused examples below. Each uses an isolated real PostgreSQL database.
@@ -458,10 +462,123 @@ npm test -- tests/transfers.test.ts
 1. Why hold a lock in the duplicate test? It forces four sessions to overlap.
    The test observes the database waiters before releasing them.
 2. What proves a failed credit was atomic? Both balances match the opening
-   fixture and no payment or ledger row remains. A retry then succeeds.
+   fixture. The pending request survives and financial rows roll back. A retry can resume.
 3. Why can a unique key alone give a poor client experience? It can reject
    the second insert while the client still needs the original receipt.
 4. How can a ledger sum to zero yet describe the wrong payment? Equal amounts
    might affect the wrong wallets. Check both participant IDs and the amount.
 5. How does the history test catch data leakage? It checks the full response
    shape for both participants and queries from a third account.
+
+## 15. M3 · What survives an interruption?
+
+Open the payment repository in src/modules/transfers/repositories and the transfer
+service alongside tests/payment-probe.test.ts. Start with two wallets holding 100
+and 0 paise. The client requests 25 paise under a key it generated before sending.
+
+| Observation | Request | Balances | Entries | Effect of retry |
+| --- | --- | --- | ---: | --- |
+| Validation fails | Absent | 100 and 0 | 0 | Correct input |
+| Admission commits and the process exits | pending | 100 and 0 | 0 | Execute the stored intent |
+| PostgreSQL rolls back a credit error | pending | 100 and 0 | 0 | Check funds again under lock |
+| Commit succeeds and the response is lost | completed | 75 and 25 | 2 | Return the sender receipt |
+| A different payment tries to spend 90 from the remaining 75 | failed | 75 and 25 | 2 | Repeat the original rejection |
+
+A payment request records the caller's intent. A transaction records the financial
+posting. The request table can represent a missing recipient UUID. The transaction
+table requires a real destination for transfers. This distinction lets the API
+remember a rejection without inventing a financial transaction.
+
+```mermaid
+stateDiagram-v2
+  [*] --> pending: reserve sender and key
+  pending --> completed: commit posting and ledger
+  pending --> failed: commit business rejection
+  completed --> [*]
+  failed --> [*]
+```
+
+A retry that finds pending can execute synchronously. An infrastructure error
+leaves the last committed state in place. The API sends 503 for recognized
+transient failures. Keep the exact same key and request when the outcome is
+uncertain. A changed amount, recipient or normalized description under an
+existing key returns 409. A different sender can use that same text independently.
+
+### Two simultaneous requests
+
+1. Both clients submit a request under the same key. PostgreSQL's primary key
+   lets one insert the pending row. A conflicting insert waits for the first
+   admission transaction to finish. ON CONFLICT DO NOTHING preserves the winner.
+2. Both callers read the saved terms. A mismatched caller stops with 409. Among
+   matching callers, either can enter the financial transaction first.
+3. The first executor locks the wallets in UUID order, then locks the request.
+   It creates a paired transfer and marks the request completed. The changes
+   become visible together at commit.
+4. The second executor reads completed after waiting and returns the original
+   transaction ID. Five concurrent retries can all receive 201 for one debit.
+
+Try the lost-acknowledgement test. It lets PostgreSQL execute COMMIT and throws
+at the driver boundary before the service sees the reply. The API returns 503
+while PostgreSQL already holds the completed result. Contrast that with the
+deferred error test where PostgreSQL refuses COMMIT. Both HTTP responses require
+the same recovery action. The persisted request tells the retry which path to take.
+
+### Why store a failed decision?
+
+Suppose a wallet has 5 paise and the sender tries to pay 20. PostgreSQL stores
+failed and the original available amount. A later incoming payment brings the
+balance to 55. A network retry of the old request still returns the first 422.
+A user who intentionally wants to try again creates a new key. This change
+prevents a delayed retry from spending newly received funds without a fresh decision.
+
+### Reconcile the accounting
+
+Walk through tests/reconciliation.test.ts. The two fixtures begin with 125
+and 25 paise. The first wallet sends 15. Its duplicate request is replayed.
+The recipient then sends back 3. The expected balances are 113 and 37.
+
+```text
+A     125 +  3 - 15 = 113
+B      25 + 15 -  3 =  37
+Total 150             150
+```
+
+If one extra paise is added to A and removed from B outside the journal, the
+total remains 150. An aggregate check misses both errors. Comparing each wallet
+with its opening plus signed entries reveals two discrepancies. V010 captures
+the test funding on wallet creation. This gives the comparison an independent
+starting point. A legacy wallet with an unverified opening reports unknown_opening.
+
+Run this check as a database operator. Restrict access to its balance data.
+
+```sql
+BEGIN READ ONLY;
+SELECT issue, record_id, expected_paise, actual_paise
+FROM reconciliation_issues
+ORDER BY issue, record_id;
+COMMIT;
+```
+
+An empty result means the tested relationships agree at that snapshot.
+A wallet_mismatch points to a wallet. A ledger_mismatch or payment_mismatch
+points to a transaction. Investigate the supporting documents and immutable
+entries before proposing a correction. The view performs no repair.
+
+### Practice with the implementation
+
+- In payment.repository.ts, why use a second SELECT after INSERT? A concurrent
+  winner can commit during the wait. The next statement gets a fresh snapshot.
+- In transfer.service.ts, why return a business error inside the transaction?
+  The wrapper commits the durable failure first. Throwing it inside the callback
+  would roll back the decision and allow an unintended new attempt.
+- Why can an identical receipt be returned after later spending? The immutable
+  debit row contains the historical sender balance. Reconstructing the before
+  balance uses the original amount.
+- Does pending mean money is reserved? It binds the key and terms. A retry checks
+  then-current funds under the wallet locks. Recovery is driven by a caller retry.
+
+```sh
+npm test -- tests/payment-probe.test.ts
+npm test -- tests/payment-upgrade.test.ts
+npm test -- tests/reconciliation.test.ts
+```

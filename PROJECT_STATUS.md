@@ -1,4 +1,4 @@
-# PayFlow · M1 remediation and M2
+# PayFlow · M3 ready for independent review
 
 ## Scope for independent review
 
@@ -20,14 +20,36 @@
   ledger pairs and immutable completed transfers. All applied migrations are
   preserved. The development data check found no financial inconsistencies.
 
-## Remaining work
+## M3 · Durable payment decisions
 
-Independent review comes next. M3's broader payment lifecycle is deferred.
-An entirely rolled-back attempt leaves its key available. The simulator uses
-test-only opening balances. Deposit and withdrawal APIs remain out of scope.
-Offset pagination is deterministic for a fixed data set. Concurrent inserts can
-shift subsequent pages. The suite covers bounded concurrency on local PostgreSQL,
-with production load and operational recovery left for later work.
+The existing POST /api/v1/transfers contract uses the authenticated source wallet
+and the body field idempotencyKey. M3 keeps the original 201 receipt and adds
+durable failed decisions. A submitted business rejection now consumes the key.
+A later deliberate attempt needs a fresh key. Network uncertainty and server
+failures call for the original key and identical terms.
+
+| State | Financial effect | Same request on retry |
+| --- | --- | --- |
+| pending | Reservation only | Lock and resume synchronously |
+| completed | One transfer and one debit/credit pair | Replay the original 201 |
+| failed | Permanent rejection with zero financial rows | Replay the original 404 or 422 |
+
+Changed terms return 409 in all three states. Invalid input fails before admission.
+The existing participant history contains financial transactions. A pending or
+failed request has no receipt ID. See [the retry contract](DECISIONS.md) and
+[PostgreSQL checks](TEST_RESULTS.md).
+
+V009 imports completed M2 transfers. V010 records starting funds at wallet creation.
+V011 exposes the read-only reconciliation_issues view. An unknown opening requires
+historical evidence. Preserve the original financial rows during investigation.
+
+## Review boundaries
+
+The HTTP client drives recovery by resubmitting the same request. Pending requests
+can remain idle indefinitely. Keys have no automatic expiry. Review operational
+retention and monitoring before production use. Run schema upgrades with payment
+writers stopped. The simulator uses isolated, test-funded wallets. Pagination
+can shift when new payments arrive. M4 awaits approval.
 
 ## M5 security backlog
 
