@@ -9,7 +9,7 @@ files open. [DECISIONS.md](DECISIONS.md) records the trade-offs.
 Use Node.js 24.6+ or 22.22+ on the 22.x line, npm, Docker Compose and a local PostgreSQL role allowed
 to create databases. Run commands from the repository root. If you already have a
 working local .env, keep it private. For a fresh checkout, copy .env.example to .env using
-the names below. Use a new database password and two independent random JWT keys.
+the names below. Use a new database password and independent access-signing and refresh-digest keys.
 Generate each value locally with a password manager. Keep credentials out of shell
 history, screenshots and Git.
 
@@ -45,7 +45,7 @@ volume leaves the database role's password intact. Preserve the volume.
 
 Visit GET /health to check the HTTP process. The health route reports application
 liveness. The database healthCheck function executes a separate SELECT 1.
-The integration suite requires permission to create temporary databases.
+The integration suite needs local permission to create temporary databases and roles.
 
 ## 2. Find your way through the modular monolith
 
@@ -87,14 +87,15 @@ POST /api/v1/auth/register
        BEGIN
        createUser(client) -> new UUID
        createWallet(client, { userId: newUser.id })
+       openSession(client) -> session and refresh digest
        COMMIT
-  -> generateTokens -> cookie + 201 JSON
+  -> HttpOnly cookie + 201 JSON with access token
 
 Any failed insert -> ROLLBACK -> release client -> Express error handler
 ```
 
 Find this flow in src/modules/auth/routes/auth.routes.ts, the register controller
-and src/modules/auth/services/auth.service.ts. Both repository calls receive the
+and src/modules/auth/services/auth.service.ts. All three repository calls receive the
 same client. The response exposes id, email and fullName. The stored hash stays
 inside the server.
 
@@ -195,19 +196,15 @@ produce the same login error message. The execution times can still differ.
 ```text
 Registration or login
     ├─ access token  -> Bearer header -> authenticate -> req.user -> protected route
-    └─ refresh token -> body or HttpOnly cookie -> refresh -> new pair
-Password change -> increment token_version -> previous pair rejected
-Logout -> browser clears refresh cookie
+    └─ opaque credential -> HttpOnly cookie -> refresh -> rotate
+Password change -> increment token_version -> revoke every user session
+Logout -> revoke one session -> clear its cookie
 ```
 
-A JWT contains readable claims. Keep the signing keys private. In
-src/shared/utils/crypto.ts, verifyToken selects the appropriate key, checks the
-signature and expiration, then checks the subject UUID, email, expiry and purpose.
-An access token identifies the user to the API. Refresh credentials have a separate
-purpose and a longer lifetime. A new pair does not invalidate previous tokens.
-The cookie has HttpOnly, SameSite=Lax and Secure in production. The JSON response
-also includes the refresh credential for existing API clients. Avoid storing or
-logging the response body in tracing systems.
+The access JWT contains readable claims. verifyToken checks its signature,
+expiry, purpose, session ID and user claims. activeSession checks PostgreSQL.
+A consumed refresh credential cannot be used twice. See section 19 for races.
+Keep credentials, headers and response bodies out of logs.
 
 Authentication answers who made the request. Authorization answers whether that
 person may see the selected wallet. A caller can change the URL of a request.
@@ -229,11 +226,11 @@ body below shows field names. Substitute a fresh password locally.
 
 | Method and path | Input | Successful result |
 | --- | --- | --- |
-| POST /auth/register | email, fullName, password | 201, public user and token pair |
-| POST /auth/login | email, password | 200, user and token pair |
+| POST /auth/register | email, fullName, password | 201, public user, access JWT and cookie |
+| POST /auth/login | email, password | 200, user, access JWT and cookie |
 | GET /auth/profile | Bearer access | 200, public profile |
-| POST /auth/refresh | refreshToken in body or cookie | 200, token pair |
-| POST /auth/logout | Optional refresh credential | 200, cookie cleared |
+| POST /auth/refresh | Cookie, Origin and CSRF header | 200, access JWT and rotated cookie |
+| POST /auth/logout | Cookie, Origin and CSRF header | 200, session revoked and cookie cleared |
 | POST /auth/change-password | Bearer access, currentPassword and newPassword | 200, confirmation |
 | GET /wallet | Bearer access | 200, caller's wallet |
 | GET /wallet/:walletId | Bearer access, wallet UUID | 200, owned wallet |
@@ -260,7 +257,7 @@ formatted currency is for display. Keep the integer for calculations.
 
 - A Promise<T> resolves to a T. An async transaction callback can return the
   user record. The wrapper returns that value after commit.
-- A union such as 'access' | 'refresh' limits the accepted alternatives. Zod
+- A union such as 'completed' | 'failed' | 'pending' limits the accepted alternatives. Zod
   verifies untrusted data at runtime. A type assertion alone supplies no check.
 - With strict null checking, a repository lookup can return null. A guard narrows
   the type before the service reads a field.
@@ -308,8 +305,8 @@ stored balances. The existing transfer tests illustrate that difference.
    variable, shared data or a leaked client can change the next file's conditions.
 5. What happens if the wallet insert fails? PostgreSQL rolls back the user insert
    on the same connection. No successful registration response is issued.
-6. Why can logout leave a token usable? Verification checks signed claims and
-   expiry plus the account version. A copied token survives cookie deletion until expiry or password change.
+6. Why check the session on every protected request? A correctly signed JWT
+   can outlive its session. After logout the database rejects it immediately.
 7. What would you verify before expanding transfers? Test contention, account
    ownership, exact retries, balanced ledger pairs and recovery from failures
    using the same database client throughout.
@@ -324,12 +321,9 @@ increments token_version in one statement. PostgreSQL rechecks the second
 writer's condition after the lock wait. Zero updated rows means the verified
 credential has become stale. Only the winner's replacement can log in.
 
-Access and refresh tokens carry the version observed during authentication.
-The middleware compares it against the database on protected requests. Refresh
-also checks the version before signing a new pair. Pre-upgrade tokens lack this
-claim, so sign in again. A password change invalidates earlier credentials
-for subsequent checks. Requests that already passed authentication can finish.
-Logout clears the browser cookie. Per-device revocation is separate M5 work.
+Access JWTs and session rows store the account version observed during login.
+The server compares both with the user row. V014 also revokes sessions in the
+password transaction. Requests that already passed authentication can finish.
 
 V007 creates zero-balance wallets for older accounts missing one. The unique
 user_id prevents a second wallet. GET /wallet now only reads. For an ID-specific
@@ -360,14 +354,14 @@ normalizes blank descriptions to absent. This makes uppercase self-transfers
 and conflicting retries detectable.
 
 ```text
-authenticate -> normalize -> commit reservation or match existing terms
+authenticate -> throttle -> normalize -> commit reservation or match existing terms
   -> conflict -> 409
   -> BEGIN at READ COMMITTED
      -> lock participating wallets in UUID order
      -> lock the request and read its current state
           completed -> retrieve the original debit snapshot
           failed    -> retrieve the rejection
-          pending   -> check recipient, currency, funds and range
+          pending   -> evaluate policy -> check recipient, currency, funds and range
                        rejected -> save failure and commit
                        accepted -> post both wallet updates and both entries
                                 -> complete transaction and request
@@ -780,3 +774,157 @@ Never remove either volume.
 **Interview question.** Why can a notification arrive before published_at
 is set? Kafka may expose the record to a consumer before the publisher's
 next SQL statement. Consumer validation must allow this ordering.
+
+## 19. Browser session lifecycle
+
+Open [openapi.yaml](openapi.yaml) alongside src/modules/auth/routes/auth.routes.ts.
+The browser remembers a refresh cookie. JavaScript holds the access token in
+memory. The cookie is HttpOnly, so JavaScript cannot read it. SameSite Strict
+expects the browser and API to be on the same site. Different ports still give
+different origins. In development use http://localhost:5173 for the browser
+and http://localhost:3000 for the API. Mixing localhost and 127.0.0.1 can
+prevent cookie delivery.
+
+```text
+Login or registration
+  -> PostgreSQL session S, digest of credential A
+  -> Set-Cookie A + JSON access JWT with sid S
+
+Refresh with A
+  -> lock S -> consume digest A -> insert digest B -> COMMIT
+  -> Set-Cookie B + short-lived access JWT
+
+Another request with A
+  -> lock S -> A already consumed -> revoke S -> COMMIT -> 401
+  -> B and every access JWT for S now fail
+```
+
+Read rotate in session.repository.ts. A throw inside withTransaction would
+roll back the revocation. Returning null first allows it to commit. The code
+then throws an authentication error for Express. Another login on a second
+device has a separate session and stays active. A password change revokes
+both. JWT_ACCESS_EXPIRY defaults to 15m and cannot exceed it.
+JWT_REFRESH_EXPIRY sets a fixed session lifetime, default 7d, maximum 30d.
+Refreshing does not extend it.
+
+For a future browser client, use this sequence.
+
+1. Send a JSON POST to /api/v1/auth/login with email and password. Set
+   credentials to include and X-PayFlow-CSRF to 1. Browsers attach Origin.
+   Configure the server's BROWSER_ORIGIN exactly, without a trailing slash.
+   A browser preflight checks permission to send the custom header. A hostile
+   form cannot supply it. The value 1 is deliberately public.
+2. Keep accessToken in memory. Send Authorization with the Bearer scheme on
+   protected routes. Never put credentials in URLs, persistent browser
+   storage, console logs, analytics or exception reports.
+3. On a page reload or access expiry, send one POST /api/v1/auth/refresh
+   with the cookie, Origin and custom header. Use an empty body or {}.
+   Multiple pending requests should await one refresh. Coordinate across
+   tabs too. A replay with the previous credential revokes this login.
+   On uncertainty about a lost rotation response, require sign-in again.
+   Stop retrying on a refresh 401. Avoid infinite refresh loops.
+4. Use GET /api/v1/auth/sessions to see each active id, createdAt,
+   expiresAt and current flag. DELETE /api/v1/auth/sessions/{sessionId}
+   returns 204 on success and hides foreign sessions with 404.
+5. POST /api/v1/auth/logout uses the same cookie and header checks as
+   refresh. Clear the client access state. An offline browser cannot
+   confirm server-side revocation. Check session status after reconnecting.
+
+The local cookie is refreshToken with path /api/v1/auth. Production uses
+__Host-payflow-refresh with Secure, root path and no Domain. The API must
+run behind HTTPS. The browser attaches cookies automatically when eligible.
+The API authenticates payment operations through the bearer header alone.
+Avoid storing user input as executable markup in any future frontend.
+
+## 20. A throttle and a fraud decision answer different questions
+
+A throttle counts requests. A policy decision evaluates one admitted
+payment. This distinction matters when a client hits Retry.
+
+```text
+POST transfer -> authenticate -> per-user request limit
+     |                              |
+     |                              +-> 429, wait Retry-After
+     v
+validate -> bind sender and key -> lock wallets and payment
+   completed / failed -> reproduce original decision
+   pending -> record policy snapshot
+           -> blocked -> durable 422 PAYMENT_BLOCKED
+           -> allowed -> business checks -> rejection or posting + event
+```
+
+Imagine a velocity limit of 100 paise in 60 seconds. Two simultaneous
+payments of 60 paise arrive. Each might read zero previous spending if
+the check ran before locking. In PayFlow, one request holds the source wallet
+lock first. The second reads a fresh snapshot after waiting. Its calculation
+is 60 + 60 = 120, so it is blocked. Equality at the threshold is allowed.
+The same mechanism enforces the completed payment count and recent failed
+attempts. Repeating a blocked key after the window closes returns the original
+422. A genuinely new attempt requires a new key. A 429, 503 or lost response
+calls for the same key and identical payment fields.
+
+The audit records which policy ran and what it observed. An allow row means
+the policy allowed processing. Insufficient funds can still result in a failed
+payment. Inspect aggregate outcomes with a restricted operator account.
+
+```sql
+SELECT d.rule, p.state, count(*)
+FROM fraud_decisions d JOIN payment_requests p
+USING (source_wallet_id, idempotency_key)
+GROUP BY d.rule, p.state;
+```
+
+Compare tests/fraud.test.ts with tests/security.test.ts. One asserts the
+number of successful financial postings under overlap. The other checks
+request counters and confirms that a delayed retry still returns the same
+receipt. See [DECISIONS.md](DECISIONS.md#m5) for defaults, deployment
+roles and trade-offs.
+
+## 21. Local demo wallets
+
+Use only a dedicated development database on loopback. Apply migrations
+first. Use a local provisioning identity allowed to insert users and wallets
+with opening balances. The normal API role intentionally lacks that grant.
+The CLI requires NODE_ENV=development and PAYFLOW_DEMO=allow. It accepts
+the local payflow or payflow_demo database and isolated test databases.
+A name starts with a lowercase letter and has up to 32 lowercase letters,
+digits or hyphens. Amounts are whole paise from 0 to 99999999.
+
+On PowerShell, use a fresh password from your password manager at each
+masked prompt. Run this from the project root in a development shell.
+The secret is passed through a temporary environment variable to the child
+process. Keep the terminal and local machine private.
+
+```powershell
+$env:PAYFLOW_DEMO = 'allow'
+try {
+  $first = Read-Host 'Password for sender@example.test' -AsSecureString
+  $env:DEMO_PASSWORD = [System.Net.NetworkCredential]::new('', $first).Password
+  npm.cmd run demo:wallet -- sender 50000
+  if ($LASTEXITCODE -ne 0) { throw 'Sender creation failed' }
+  $second = Read-Host 'Password for receiver@example.test' -AsSecureString
+  $env:DEMO_PASSWORD = [System.Net.NetworkCredential]::new('', $second).Password
+  npm.cmd run demo:wallet -- receiver 0
+  if ($LASTEXITCODE -ne 0) { throw 'Receiver creation failed' }
+} finally {
+  Remove-Item Env:DEMO_PASSWORD -ErrorAction SilentlyContinue
+  Remove-Item Env:PAYFLOW_DEMO -ErrorAction SilentlyContinue
+}
+```
+
+The command prints the new account label and wallet ID. Login as sender,
+then use the receiver wallet ID for a 1,500-paise transfer. The original
+50,000 and 0 openings become balances of 48,500 and 1,500. Inspect the
+notification under the receiver login once both workers have run. Reusing
+a demo name fails at user uniqueness and never changes an existing balance.
+Choose fresh aliases for another pair. V010 records openings independently
+of ledger movements. There is no funding endpoint.
+
+### Further checks
+
+- Why keep consumed refresh digests? Deleting one immediately would make
+  a replay indistinguishable from an unknown random value.
+- Why can a trigger alone fail to protect history? Row triggers cannot stop
+  every schema operation. Restrict ownership and TRUNCATE separately.
+- Why is a rate limit insufficient for money? Two large transfers could
+  stay below a request-count limit. A rolling amount limit considers value.

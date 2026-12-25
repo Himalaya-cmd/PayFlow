@@ -1,0 +1,596 @@
+openapi: 3.1.0
+info:
+  title: PayFlow simulator
+  version: 5.0.0
+  description: |
+    Use JSON up to 16 KiB. Monetary integers are INR paise. Keep access tokens in memory.
+    For browser writes send X-PayFlow-CSRF with value 1 from the configured origin.
+    Use credentials include for cookie operations including registration and login.
+    Origin is browser-managed. Preflight OPTIONS returns 204 for approved methods and headers.
+    Authentication cookies are HttpOnly and SameSite Strict. Production requires HTTPS.
+    A 401 requires a fresh login or one serialized refresh. Never retry a stale refresh cookie.
+    Errors use the Error schema. The server can return 403 for disallowed origins on any route.
+    For payments retain the original key and identical terms after timeouts, 429, 500 or 503.
+servers:
+  - url: /
+security:
+  - bearer: []
+paths:
+  /health:
+    get:
+      operationId: health
+      summary: HTTP liveness
+      security: []
+      responses:
+        '200':
+          description: HTTP liveness
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+        '403': { $ref: '#/components/responses/E403' }
+        '500': { $ref: '#/components/responses/E500' }
+  /api/v1/auth/register:
+    post:
+      operationId: register
+      summary: Create user, zero wallet and session
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/BrowserCsrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Registration' }
+      responses:
+        '201':
+          description: Create user, zero wallet and session
+          headers:
+            Set-Cookie:
+              description: New opaque refresh credential with absolute expiry
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SignedIn' }
+        '400': { $ref: '#/components/responses/E400' }
+        '403': { $ref: '#/components/responses/E403' }
+        '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      summary: Open a new session
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/BrowserCsrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Credentials' }
+      responses:
+        '200':
+          description: Open a new session
+          headers:
+            Set-Cookie:
+              description: New opaque refresh credential with absolute expiry
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SignedIn' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+  /api/v1/auth/refresh:
+    post:
+      operationId: refresh
+      summary: Rotate the refresh credential
+      description: Empty body or empty JSON object. Reusing a consumed cookie revokes the session including its successor.
+      security:
+        - devRefresh: []
+        - secureRefresh: []
+      parameters:
+        - $ref: '#/components/parameters/CookieCsrf'
+        - $ref: '#/components/parameters/Origin'
+      responses:
+        '200':
+          description: Rotate the refresh credential
+          headers:
+            Set-Cookie:
+              description: New opaque refresh credential with absolute expiry
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Access' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      summary: Revoke the cookie session
+      description: Empty body or empty JSON object. Discard access state locally.
+      security:
+        - devRefresh: []
+        - secureRefresh: []
+      parameters:
+        - $ref: '#/components/parameters/CookieCsrf'
+        - $ref: '#/components/parameters/Origin'
+      responses:
+        '200':
+          description: Revoke the cookie session
+          headers:
+            Set-Cookie:
+              description: Expire the refresh cookie
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '500': { $ref: '#/components/responses/E500' }
+  /api/v1/auth/profile:
+    get:
+      operationId: profile
+      summary: Read own profile
+      responses:
+        '200':
+          description: Read own profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '500': { $ref: '#/components/responses/E500' }
+  /api/v1/auth/change-password:
+    post:
+      operationId: changePassword
+      summary: Replace password and revoke all sessions
+      parameters:
+        - $ref: '#/components/parameters/BrowserCsrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordChange' }
+      responses:
+        '200':
+          description: Replace password and revoke all sessions
+          headers:
+            Set-Cookie:
+              description: Expire the refresh cookie
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '500': { $ref: '#/components/responses/E500' }
+  /api/v1/auth/sessions:
+    get:
+      operationId: listSessions
+      summary: List own live sessions
+      responses:
+        '200':
+          description: List own live sessions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Sessions' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '500': { $ref: '#/components/responses/E500' }
+  /api/v1/auth/sessions/{sessionId}:
+    delete:
+      operationId: revokeSession
+      summary: Revoke an owned live session
+      parameters:
+        - $ref: '#/components/parameters/sessionId'
+        - $ref: '#/components/parameters/BrowserCsrf'
+      responses:
+        '204':
+          description: Revoke an owned live session
+          headers:
+            Set-Cookie:
+              description: Cleared when revoking the calling session
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '500': { $ref: '#/components/responses/E500' }
+  /api/v1/wallet:
+    get:
+      operationId: getWallet
+      summary: Read own wallet
+      responses:
+        '200':
+          description: Read own wallet
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WalletResult' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '500': { $ref: '#/components/responses/E500' }
+  /api/v1/wallet/{walletId}:
+    get:
+      operationId: getWalletById
+      summary: Read wallet if owned
+      parameters:
+        - $ref: '#/components/parameters/walletId'
+      responses:
+        '200':
+          description: Read wallet if owned
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WalletResult' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '500': { $ref: '#/components/responses/E500' }
+  /api/v1/transfers:
+    post:
+      operationId: transfer
+      summary: Complete payment or replay original receipt
+      description: The bearer selects the source. Keys bind trimmed terms per source. Missing destination and 422 consume the key. New attempts require new keys. Conflicting terms return 409. Retry uncertainty with the same key.
+      parameters:
+        - $ref: '#/components/parameters/BrowserCsrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransferInput' }
+      responses:
+        '201':
+          description: Complete payment or replay original receipt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Receipt' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '409': { $ref: '#/components/responses/E409' }
+        '413': { $ref: '#/components/responses/E413' }
+        '415': { $ref: '#/components/responses/E415' }
+        '422': { $ref: '#/components/responses/E422' }
+        '429': { $ref: '#/components/responses/E429' }
+        '500': { $ref: '#/components/responses/E500' }
+        '503': { $ref: '#/components/responses/E503' }
+    get:
+      operationId: listTransfers
+      summary: List participant transfers newest first
+      parameters:
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
+      responses:
+        '200':
+          description: List participant transfers newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Transfers' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '500': { $ref: '#/components/responses/E500' }
+  /api/v1/transfers/{transactionId}:
+    get:
+      operationId: getTransfer
+      summary: Read participant transfer
+      parameters:
+        - $ref: '#/components/parameters/transactionId'
+      responses:
+        '200':
+          description: Read participant transfer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Transfer' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '500': { $ref: '#/components/responses/E500' }
+  /api/v1/notifications:
+    get:
+      operationId: listNotifications
+      summary: List own received payments newest first
+      parameters:
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
+      responses:
+        '200':
+          description: List own received payments newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Notifications' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '500': { $ref: '#/components/responses/E500' }
+  /api/v1/notifications/{eventId}:
+    get:
+      operationId: getNotification
+      summary: Read a received payment notification
+      parameters:
+        - $ref: '#/components/parameters/eventId'
+      responses:
+        '200':
+          description: Read a received payment notification
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Notification' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '404': { $ref: '#/components/responses/E404' }
+        '500': { $ref: '#/components/responses/E500' }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+    devRefresh: { type: apiKey, in: cookie, name: refreshToken }
+    secureRefresh: { type: apiKey, in: cookie, name: __Host-payflow-refresh }
+  parameters:
+    BrowserCsrf:
+      in: header
+      name: X-PayFlow-CSRF
+      description: Required for browser writes and requests with Origin.
+      schema: { type: string, const: '1' }
+    CookieCsrf:
+      in: header
+      name: X-PayFlow-CSRF
+      required: true
+      schema: { type: string, const: '1' }
+    Origin:
+      in: header
+      name: Origin
+      required: true
+      description: Exact BROWSER_ORIGIN value. Set automatically by browsers.
+      schema: { type: string, format: uri }
+    limit: { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+    offset: { in: query, name: offset, schema: { type: integer, minimum: 0, maximum: 100000, default: 0 } }
+    sessionId: { in: path, name: sessionId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+    walletId: { in: path, name: walletId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+    transactionId: { in: path, name: transactionId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+    eventId: { in: path, name: eventId, required: true, schema: { $ref: '#/components/schemas/Id' } }
+  responses:
+    E400:
+      description: Validation error or malformed JSON
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    E401:
+      description: Invalid credentials or inactive session
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    E403:
+      description: Origin or CSRF rejected
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    E404:
+      description: Missing or inaccessible resource
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    E409:
+      description: Registration conflict or changed payment terms
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    E413:
+      description: JSON exceeds 16 KiB
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    E415:
+      description: Unsupported content encoding
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    E422:
+      description: Terminal business rejection or PAYMENT_BLOCKED
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    E429:
+      description: Throttled. Wait before retrying
+      headers:
+        Retry-After: { schema: { type: integer, minimum: 1 }, description: Seconds until retry }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    E500:
+      description: Internal failure. Payment outcome may be uncertain
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    E503:
+      description: PAYMENT_RETRY_REQUIRED. Retry identical terms and key
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Id: { type: string, format: uuid }
+    Time: { type: string, format: date-time }
+    Paise: { type: integer, minimum: 0, maximum: 9007199254740991 }
+    Amount: { type: integer, minimum: 1, maximum: 9007199254740991 }
+    Email: { type: string, format: email, maxLength: 255 }
+    Password: { type: string, format: password, minLength: 8, maxLength: 72, description: Maximum 72 UTF-8 bytes }
+    AccessToken: { type: string, description: Short-lived bearer JWT }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            rule: { type: string }
+            resource: { type: string }
+            retryAfter: { type: integer }
+            fields: { type: object, additionalProperties: { type: array, items: { type: string } } }
+    Health:
+      type: object
+      required: [service, status, timestamp, version]
+      properties:
+        service: { type: string }
+        status: { type: string }
+        timestamp: { $ref: '#/components/schemas/Time' }
+        version: { type: string }
+    Message:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }
+    Registration:
+      type: object
+      required: [email, password, fullName]
+      properties:
+        email: { $ref: '#/components/schemas/Email' }
+        password: { $ref: '#/components/schemas/Password' }
+        fullName: { type: string, minLength: 1, maxLength: 255 }
+    Credentials:
+      type: object
+      required: [email, password]
+      properties:
+        email: { $ref: '#/components/schemas/Email' }
+        password: { type: string, format: password, minLength: 1, maxLength: 72, description: Maximum 72 UTF-8 bytes }
+    PasswordChange:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: { type: string, format: password, minLength: 1, maxLength: 72, description: Maximum 72 UTF-8 bytes }
+        newPassword: { $ref: '#/components/schemas/Password' }
+    User:
+      type: object
+      required: [id, email, fullName]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        email: { $ref: '#/components/schemas/Email' }
+        fullName: { type: string }
+    SignedIn:
+      type: object
+      required: [user, accessToken]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        accessToken: { $ref: '#/components/schemas/AccessToken' }
+    Access:
+      type: object
+      required: [accessToken]
+      properties:
+        accessToken: { $ref: '#/components/schemas/AccessToken' }
+    Session:
+      type: object
+      required: [id, createdAt, expiresAt, current]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        createdAt: { $ref: '#/components/schemas/Time' }
+        expiresAt: { $ref: '#/components/schemas/Time' }
+        current: { type: boolean }
+    Sessions:
+      type: object
+      required: [sessions]
+      properties:
+        sessions: { type: array, items: { $ref: '#/components/schemas/Session' } }
+    Wallet:
+      type: object
+      required: [id, balance, balanceFormatted, currency]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        balance: { $ref: '#/components/schemas/Paise' }
+        balanceFormatted: { type: string }
+        currency: { type: string }
+    WalletResult:
+      type: object
+      required: [wallet]
+      properties:
+        wallet: { $ref: '#/components/schemas/Wallet' }
+    TransferInput:
+      type: object
+      required: [toWalletId, amountPaise, idempotencyKey]
+      properties:
+        toWalletId: { $ref: '#/components/schemas/Id' }
+        amountPaise: { $ref: '#/components/schemas/Amount' }
+        idempotencyKey: { type: string, minLength: 1, maxLength: 255 }
+        description: { type: string, maxLength: 500 }
+    Participant:
+      type: object
+      required: [id]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+    SenderReceipt:
+      type: object
+      required: [id, balanceBeforePaise, balanceAfterPaise, balanceBefore, balanceAfter]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        balanceBeforePaise: { $ref: '#/components/schemas/Paise' }
+        balanceAfterPaise: { $ref: '#/components/schemas/Paise' }
+        balanceBefore: { type: string }
+        balanceAfter: { type: string }
+    Receipt:
+      type: object
+      required: [transactionId, status, fromWallet, toWallet, amountPaise, amount]
+      properties:
+        transactionId: { $ref: '#/components/schemas/Id' }
+        status: { type: string, const: completed }
+        fromWallet: { $ref: '#/components/schemas/SenderReceipt' }
+        toWallet: { $ref: '#/components/schemas/Participant' }
+        amountPaise: { $ref: '#/components/schemas/Amount' }
+        amount: { type: string }
+    Transfer:
+      type: object
+      required: [transactionId, status, direction, amountPaise, fromWallet, toWallet, description, createdAt, completedAt]
+      properties:
+        transactionId: { $ref: '#/components/schemas/Id' }
+        status: { type: string, enum: [pending, completed, failed] }
+        direction: { type: string, enum: [sent, received] }
+        amountPaise: { $ref: '#/components/schemas/Amount' }
+        fromWallet: { $ref: '#/components/schemas/Participant' }
+        toWallet: { $ref: '#/components/schemas/Participant' }
+        description: { type: [string, 'null'] }
+        createdAt: { $ref: '#/components/schemas/Time' }
+        completedAt: { type: [string, 'null'], format: date-time }
+    Transfers:
+      type: object
+      required: [transfers, limit, offset]
+      properties:
+        transfers: { type: array, items: { $ref: '#/components/schemas/Transfer' } }
+        limit: { type: integer }
+        offset: { type: integer }
+    Notification:
+      type: object
+      required: [eventId, transactionId, amountPaise, type, createdAt]
+      properties:
+        eventId: { $ref: '#/components/schemas/Id' }
+        transactionId: { $ref: '#/components/schemas/Id' }
+        amountPaise: { $ref: '#/components/schemas/Amount' }
+        type: { type: string, const: payment.received }
+        createdAt: { $ref: '#/components/schemas/Time' }
+    Notifications:
+      type: object
+      required: [notifications, limit, offset]
+      properties:
+        notifications: { type: array, items: { $ref: '#/components/schemas/Notification' } }
+        limit: { type: integer }
+        offset: { type: integer }

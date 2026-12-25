@@ -31,13 +31,12 @@ to 409. An application precheck can race with another request.
 Keep bcryptjs at cost 12 for compatibility with existing hashes. Hash before acquiring
 a database client. Reject inputs over 72 UTF-8 bytes to avoid silent truncation.
 Use independent JWT keys, typed claims, expiration checks and a fixed signing
-algorithm. Validate configuration before accepting requests. Maintain the existing
-body and cookie contract for refresh. V007 adds a version check against PostgreSQL for each
+algorithm. Validate configuration before accepting requests. M5 restricts refresh to an HttpOnly cookie. V007 adds a version check against PostgreSQL for each
 authenticated request. This costs a database read. It gives password changes an
 immediate effect on subsequent access and refresh checks. A conditional update
 matches the previously verified hash and increments the version in one statement.
 This avoids holding a row lock while bcrypt runs. Requests already authenticated
-can finish. Per-session revocation remains an M5 decision.
+can finish. M5 also checks the individual session.
 
 ## Wallet and money
 
@@ -256,3 +255,110 @@ preserves the dead-letter audit row. See the [runbook](LEARNING_NOTES.md#18-reco
 Single-node disk loss or consumer downtime beyond retention requires operator
 review of published events without receipts. There is no cross-system atomic
 commit or guarantee of exactly-once Kafka delivery.
+
+## M5
+
+### Sessions and browser policy
+
+The access JWT is short lived (maximum 15 minutes). It requires an active,
+unexpired session, a matching user and the current password version. This adds
+a lookup on protected requests. It allows immediate revocation for subsequent
+requests. The old cookie access fallback and JSON refresh contract are removed.
+Sign in again after upgrading.
+
+Each login has an independent session with a fixed expiry (default 7 days,
+maximum 30). An opaque random 32-byte refresh credential travels only via
+HttpOnly cookie. JWT_REFRESH_SECRET now keys HMAC-SHA256 digests. High-entropy
+machine credentials allow indexed lookup by digest. Human passwords still
+use cost-12 bcrypt. A unique partial index permits one current digest per
+session. Keep consumed digests through expiry for replay detection.
+
+Login takes a share lock and rechecks the password version after bcrypt.
+Registration creates user, wallet and session together. Refresh locks the
+session, consumes the old digest and inserts a successor in one transaction.
+A second use revokes that family. The transaction returns normally to commit
+revocation before the service reports 401. Even a legitimate client race can
+trigger this response. A grace period would create a replay opportunity.
+This follows the [rotation pattern in RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2).
+Logout can revoke via an older cookie in the same family. The password update
+trigger invalidates all sessions in the same commit.
+
+Use the [OWASP custom header approach](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#employing-custom-request-headers-for-ajaxapi)
+with one validated origin, explicit preflight headers and methods, credentialed
+CORS and SameSite Strict. Cookie refresh and logout always require both Origin
+and X-PayFlow-CSRF. Other browser writes require the same pair. Non-browser
+JSON clients without Origin or Fetch Metadata can use bearer operations and
+sign in. CORS alone cannot authorize access. A compromised allowed origin
+could act as the user. Protect the future frontend against script injection.
+
+### Request admission and payment policy
+
+PostgreSQL upserts serialize request counters across processes. Each scope and
+key gets a 60-second window beginning with its first request. Defaults are
+15 registrations, 20 logins and 60 refreshes per socket IP and 120 payment
+submissions per authenticated user. Environment names are REGISTER_LIMIT,
+LOGIN_LIMIT, REFRESH_LIMIT and PAYMENT_LIMIT. Inputs are positive integers.
+The application ignores X-Forwarded-For. No blind proxy trust. Deploy an edge
+limiter and configure a verified proxy topology before using shared proxies.
+Invalid JSON and denied origins fail before these counters. A request with
+valid JSON can consume capacity even when business validation fails. A 429
+provides Retry-After and leaves the payment decision alone.
+
+One source wallet lock serializes payment policy checks with posting. The
+READ COMMITTED query runs after the lock and reads terminal payment requests
+within the rolling window. It includes pre-upgrade decisions in that window.
+The table below lists the first applicable rule in priority order.
+
+| Setting | Default | Decline when |
+| --- | ---: | --- |
+| FRAUD_LARGE_PAISE | 1000000 | Requested amount exceeds the threshold |
+| FRAUD_MAX_FAILURES | 8 | At least this many prior failures, including policy blocks |
+| FRAUD_MAX_PAYMENTS | 20 | At least this many prior completions |
+| FRAUD_VELOCITY_PAISE | 3000000 | Completed paise plus this request exceeds the threshold |
+
+FRAUD_WINDOW_SECONDS defaults to 60. PostgreSQL uses exact integer amounts and
+an exact numeric sum. The audit captures the scoped request, policy snapshot,
+time, prior totals and rule. An allow decision still requires normal business
+checks. A block becomes a terminal failed request with code risk, exposed only
+as PAYMENT_BLOCKED. No completion or ledger pair results. Repeating a key
+replays the stored decision before evaluating policy. Failed commits roll
+back the audit. Frequent new rejections can extend the failure window.
+These thresholds illustrate rules and have no empirical calibration.
+
+### Database and deployment boundaries
+
+Use a dedicated PostgreSQL database and separate process identities. The
+following scripts are explicit administrative steps, outside automatic
+migrations. The development Compose superuser is only for the local lab.
+
+1. As the administrator, run `psql -X -v ON_ERROR_STOP=1 -f ops/create-roles.sql`
+   once in a fresh dedicated installation. It creates three NOLOGIN groups
+   and removes PUBLIC schema creation rights. Use separate login principals
+   without superuser, database creation, role creation or owner powers.
+2. Give only the migration login membership of payflow_migrator. Run
+   `npm run db:migrate` under a consistent schema owner, for example a
+   migration login configured to SET ROLE payflow_migrator at connection
+   startup. On an existing database retain the current object owner for
+   upgrades until an administrator reviews ownership. Membership alone
+   does not transfer existing object ownership.
+3. After migrations run `psql -X -v ON_ERROR_STOP=1 -f ops/grants.sql`
+   as object owner. Grant the API login only payflow_api membership and
+   the worker login only payflow_worker. Supply distinct DB_USER and
+   DB_PASSWORD outside Git per process. Never use migration or test
+   credentials for the API or workers. Review new grants with each migration.
+4. The API needs financial DML, including balance changes, and the insert
+   rights used by triggers. Its role cannot disable triggers, truncate
+   history or create a wallet with an explicit opening. These grants do
+   not prove that arbitrary SQL using a compromised API account is safe.
+   The worker has delivery permissions and selected routing fields, with
+   no financial writes, wallet balances or credential reads. The isolated
+   test administrator needs CREATEDB and role administration rights.
+5. Require TLS at the browser boundary, HTTPS redirects and an isolated
+   backend network. Use verified encrypted connections for remote database
+   and broker traffic. Current loopback Compose settings are local only.
+   Supply independent high-entropy secrets via a secret manager. Avoid
+   sharing the HTTP environment file with workers and migration commands.
+   They can start without API keys. During key replacement revoke existing
+   sessions and require login again. Restrict logs, backups, dead letters
+   and audit access. Never log Authorization, cookies, raw request bodies,
+   idempotency keys or balances.

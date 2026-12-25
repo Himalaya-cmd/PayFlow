@@ -1,4 +1,34 @@
-# PayFlow · M4 event delivery
+# PayFlow · M5 ready for independent review
+
+The modular monolith now has durable sessions, rotating cookie credentials,
+request throttling and auditable transfer policy checks. PostgreSQL remains
+authoritative. The simulator has no real payment integrations or frontend.
+
+## Start here
+
+- [OpenAPI 3.1](openapi.yaml) describes all 16 operations. See
+  [the browser contract](LEARNING_NOTES.md#19-browser-session-lifecycle)
+  and [local demo](LEARNING_NOTES.md#21-local-demo-wallets).
+- Follow the setup below. Stop writers during upgrades. V014 adds sessions,
+  consumed refresh digests and request counters. V015 adds immutable policy
+  decisions and a terminal risk rejection. M4 credentials require a new login.
+  Historical transfers and receipts remain intact.
+- Set BROWSER_ORIGIN to the exact browser origin. The development default
+  is http://localhost:5173. Use the same hostname for the API on port 3000.
+  The browser must include credentials for login, registration, refresh
+  and logout. Send X-PayFlow-CSRF with value 1 on writes. Keep the short-lived
+  access JWT in memory. The refresh secret is confined to an HttpOnly cookie.
+- GET /api/v1/auth/sessions lists live sessions. DELETE /api/v1/auth/sessions/{sessionId}
+  revokes an owned session. Logout revokes the cookie session. Password changes
+  revoke all sessions. Concurrent refresh attempts can invalidate the entire
+  affected session. Coordinate refresh across tabs.
+- A PAYMENT_BLOCKED response is a durable 422. Replays retain the decision.
+  A 429 is temporary and includes Retry-After. See [rules and privileges](DECISIONS.md#m5).
+- Tests use disposable databases and require a local administrator capable of
+  creating temporary roles for privilege checks. Deployment roles use the
+  separate scripts in ops. No production logins are created by migrations.
+
+## M4 event delivery
 
 M1–M3 remain synchronous. A successful payment now also records one completion
 in PostgreSQL. Separate processes in the same codebase publish to Kafka and
@@ -44,7 +74,7 @@ See [the recovery guide](LEARNING_NOTES.md#18-recovery-and-replay).
 Local Kafka is a single plaintext broker on loopback with one replica.
 Availability and replay depend on retained data. Outbox and inbox rows are
 retained indefinitely. No email, SMS or external payment service is involved.
-The next step is independent review of M4. M5 and M6 remain outside scope.
+M4 delivery semantics continue unchanged.
 
 ## Scope for independent review
 
@@ -97,16 +127,17 @@ retention and monitoring before production use. Run schema upgrades with payment
 writers stopped. The simulator uses isolated, test-funded wallets. Pagination
 can shift when new payments arrive.
 
-## M5 security backlog
+## Remaining scope
 
-Logout clears the refresh cookie. A copied credential can survive logout until
-expiry or a password change. Add per-session revocation, refresh rotation with
-reuse detection, and device/session management. Review cookie-only browser
-transport, CSRF protection, key rotation, TLS, login throttling, registration
-and transfer rate limits, and abuse monitoring. Separate application privileges
-from test database creation and schema administration. The original disposable
-database credential exists in early Git history. Use independent deployment
-credentials.
+Review M5 before starting any M6 work. Production TLS, private network access,
+secret distribution and separation of actual deployment identities are operator
+responsibilities. The local Compose identity remains an administrative development
+account. The original disposable database credential exists in early history.
+Use new independent secrets for each deployment. Registration retains a 409
+conflict, which can reveal account existence. Fixed windows allow bursts at
+boundaries and clients behind one IP share authentication counters. Retention
+of expired sessions, old counter subjects and audit history needs an operational
+policy. No automated purging is enabled.
 
 See [verification](TEST_RESULTS.md), [decisions](DECISIONS.md) and
 [learning notes](LEARNING_NOTES.md). This status supersedes the historical

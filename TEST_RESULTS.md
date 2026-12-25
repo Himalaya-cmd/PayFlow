@@ -1,3 +1,60 @@
+# M5 verification
+
+**105 tests passed across 15 files, with zero failures or skips.** The M4
+baseline at 071af40 passed 93/93 across 12 files in 55.00 seconds. The
+existing authentication cases now exercise the cookie-only contract. The
+transfer fixtures create real sessions. No authentication bypass was added.
+
+| Command or check | Result |
+| --- | --- |
+| `docker compose ps` | PostgreSQL 16 and Apache Kafka 4.3.0 healthy |
+| `npm run db:migrate` | Applied V014 and V015 on top of the 13 existing versions |
+| `npm run db:migrate:status` | 15 applied and zero pending |
+| `npm run build` | Strict TypeScript build passed |
+| `npm run lint` | ESLint passed for src |
+| `npm test` | 105/105 passed in 110.61 seconds |
+| `node dist/cli/migrate.js up` | Repeat found no work with API keys deliberately invalid in the child process |
+| `node dist/cli/events.js status` | No pending events, published events missing receipts or dead letters. The HTTP app refused the same invalid keys |
+| OpenAPI checks | Parsed YAML, resolved all 174 internal references and matched 16 method/path pairs against compiled Express routes |
+| Read-only development checks | Zero reconciliation issues, leftover test databases or temporary probe roles |
+| `git diff --check` | Passed. Git emitted Windows line-ending notices |
+
+### Focused checks
+
+- `npm test -- tests/auth-wallet.test.ts tests/transfers.test.ts tests/concurrency.test.ts`
+  passed 40/40. Password replacement, expired JWTs, wallet isolation, paired
+  postings, competing spends, opposite directions and duplicate payments passed.
+- `npm test -- tests/security.test.ts` passed 5/5. Simultaneous refresh
+  produced one success and one 401. Replay revoked both the old access token
+  and its successor while a second login remained usable. Tests exercised
+  owner-only revocation, absolute expiry, logout, all-session password reset,
+  origin checks, preflight, custom header enforcement, cookie flags, body
+  limits, concurrent throttling in all four scopes and delayed payment retry.
+- `npm test -- tests/fraud.test.ts tests/payment-probe.test.ts tests/payment-upgrade.test.ts`
+  passed 16/16. Under both frequency and velocity limits two of six payments
+  completed, four were rejected and two events were recorded. Replays retained
+  outcomes under changed thresholds. A forced posting failure rolled back the
+  audit. Large amount and repeated failure rules also passed.
+- `npm test -- tests/roles-demo.test.ts` passed 2/2. PostgreSQL accepted
+  scoped writes and denied destructive DDL, TRUNCATE, ledger mutation,
+  direct opening funding by the API role and worker credential or balance
+  reads. The CLI refused production, absent opt-in, fractional paise and
+  duplicate funding. A 500-paise opening remained intact and reconciled.
+- The full run included all seven M4 Kafka tests using real Kafka and
+  PostgreSQL. This run used the normal isolated outage socket and live
+  recovery path. The earlier M4 broker shutdown drill remains documented below.
+
+### Changes and limits
+
+Replaced the previous reusable refresh flow, client-only logout and cookie
+access-token fallback. Removed wallet balances and amounts from debug logs
+and reflected payment keys and balances from errors. No M5 test failures
+remained. This verification used Windows, npm.cmd, Vitest 2.1.9 and local
+Compose services. The existing Vite CommonJS deprecation warning remains.
+The privilege test creates disposable roles in a transaction and rolls back.
+No deployment logins were created. HTTP tests use Supertest. Browser UI,
+live production TLS and external security assessment remain untested.
+
 # M4 verification
 
 **93 passed across 12 files, zero failures and zero skips** in the final
