@@ -29,6 +29,7 @@ it('backfills an M2 pair, protects its key and reports unverified historical ope
     );
     await client.query('SET CONSTRAINTS ALL IMMEDIATE');
     for (const file of sql.slice(8)) await client.query(file);
+    expect((await client.query('SELECT event_id FROM payment_outbox')).rows).toEqual([]);
     const requests = await client.query(
       'SELECT state,transaction_id,idempotency_key FROM payment_requests'
     );
