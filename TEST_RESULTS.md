@@ -1,3 +1,60 @@
+# Wallet frontend verification
+
+The baseline was 74d1957. These checks used the real Express app,
+PostgreSQL and Kafka. All commands below are relative to the repository root.
+
+| Command or check | Final result |
+| --- | --- |
+| `docker compose up -d --wait postgres kafka` | Both services available |
+| `npm run db:migrate:status` | 15 applied, zero pending. No schema change for this release |
+| `npm run build` and `npm run lint` | Backend passed both |
+| `npm test` | 105 passed in 15 files in 165.13 seconds, zero failed or skipped |
+| `npm --prefix frontend run typecheck` | Passed |
+| `npm --prefix frontend run lint` | Passed |
+| `npm --prefix frontend test` | 12 passed in one file in 14.94 seconds, zero failed or skipped |
+| `npm --prefix frontend run build` | Passed. Vite 7.3.8 emitted a 145.58 kB gzipped JS bundle |
+| `npm --prefix frontend run e2e` | One Playwright scenario, all five browser checkpoints and the final SQL checkpoint passed |
+| Development database after browser cleanup | Zero reconciliation issues and zero remaining payflow_test databases |
+| `git diff --check` | Passed with Git line-ending notices on Windows |
+
+## What the Playwright run verified
+
+1. Mobile sign-up, zero opening wallet, HttpOnly SameSite Strict refresh
+   cookie and responsive width.
+2. Funded sender login, two concurrent tab restores and session listing.
+3. Insufficient funds and fraud rejection with distinct feedback.
+4. A real 429, a lost response after a 201, reload, double-click retry,
+   stale confirmation in the second tab, history, detail and recipient
+   notification from the real relay and Kafka consumer.
+5. Revocation observed on a live device and reload, cross-tab logout,
+   password change and login with the new password.
+6. The isolated database held one ₹10.25 transfer, two ledger rows and
+   one notification. Wallets still totaled 50,000 paise. The outbox had
+   zero unpublished entries. No dead letters or reconciliation issues.
+
+The browser harness runs migrations in its own new database and uses a
+temporary Kafka topic. It changes a test throttle counter and intercepts
+one response after forwarding the request to Express. It supplies no
+synthetic success response or client balance. The root Vitest suite runs
+the existing backend tests under tests/. The frontend package owns jsdom.
+
+## Corrections and coverage limits
+
+The first development-server navigation timed out. A subsequent test build
+mixed development JSX with production React and rendered a blank screen.
+The harness now compiles an isolated production bundle with matching
+runtimes. Other corrections included lint globals for browser callbacks,
+field-by-field pending payment matching after reload, stale review checks
+and more space for the mobile payment action. Reviewed sign-in and wallet
+screens at 1440 × 900 and 390 × 844. Checked labels, keyboard focus,
+reduced motion styling, local token handling and recovery paths.
+
+Playwright used headless Chrome on Windows with desktop and mobile viewport
+sizes. Physical phones, other browser engines, assistive technology and
+production TLS deployment remain unverified. Vite stripped two misplaced
+annotation comments in Zod. Backend Vitest emitted a Vite CJS warning.
+Neither warning failed the run. Earlier milestone results follow for context.
+
 # M5 verification
 
 **105 tests passed across 15 files, with zero failures or skips.** The M4

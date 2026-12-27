@@ -1,8 +1,43 @@
-# PayFlow · M5 ready for independent review
+# PayFlow · Wallet frontend
 
 The modular monolith now has durable sessions, rotating cookie credentials,
 request throttling and auditable transfer policy checks. PostgreSQL remains
-authoritative. The simulator has no real payment integrations or frontend.
+authoritative. The React browser client uses the real simulator API. No
+external payment integration is present. M6 remains on hold for independent review.
+
+## Run the wallet
+
+Use Node 24.6+ and the backend setup below. Install both packages from
+the repository root. Keep the backend environment in the root .env only.
+
+```sh
+npm ci
+npm --prefix frontend ci
+docker compose up -d --wait postgres kafka
+npm run db:migrate
+npm run events:setup
+```
+
+Use separate terminals for `npm run dev`, `npm run worker:outbox`,
+`npm run worker:notifications` and `npm --prefix frontend run dev`.
+Open http://localhost:5173 in a modern browser with Web Locks and site
+storage. Use localhost for both sites. BROWSER_ORIGIN defaults to
+http://localhost:5173. The only client setting is VITE_API_ORIGIN,
+default http://localhost:3000 with no path or trailing slash. Client
+settings are public. Never copy the server credentials into frontend/.
+
+Registration creates an empty wallet. For a funded sender see
+[demo provisioning](LEARNING_NOTES.md#21-local-demo-wallets).
+Copy the recipient's wallet ID from Overview. Use separate browser
+profiles for two signed-in users because tabs share cookies.
+
+The browser supports login, registration, wallet and balance, payment
+review and recovery, activity, transfer details, notifications, password
+change, sessions and sign-out. See [frontend decisions](DECISIONS.md#browser-client)
+and [verification](TEST_RESULTS.md). There is no recipient directory,
+pending-status endpoint or device metadata in the API. Pending recovery
+is browser-local. Keep the original browser data until an uncertain
+payment is resolved.
 
 ## Start here
 
@@ -36,7 +71,7 @@ create a simulated receipt for the recipient. The transfer endpoint and its
 retry contract are unchanged. M4 covers completions after V012. Existing
 receipts and business rejections generate no retrospective notifications.
 
-## Run and review M4
+## Backend environment
 
 Use Node 24.6+ (tested on 24.18.0) or Node 22.22+ on the 22.x line.
 Keep the existing private .env. New installations should use .env.example
@@ -129,7 +164,7 @@ can shift when new payments arrive.
 
 ## Remaining scope
 
-Review M5 before starting any M6 work. Production TLS, private network access,
+Review the browser client before starting any M6 work. Production TLS, private network access,
 secret distribution and separation of actual deployment identities are operator
 responsibilities. The local Compose identity remains an administrative development
 account. The original disposable database credential exists in early history.
@@ -141,4 +176,5 @@ policy. No automated purging is enabled.
 
 See [verification](TEST_RESULTS.md), [decisions](DECISIONS.md) and
 [learning notes](LEARNING_NOTES.md). This status supersedes the historical
-milestone summaries in CLAUDE.md and tasks_done.md.
+milestone summaries in CLAUDE.md. See [completed tasks](tasks_done.md)
+for a quick index of code locations.

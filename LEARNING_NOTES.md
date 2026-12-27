@@ -928,3 +928,99 @@ of ledger movements. There is no funding endpoint.
   every schema operation. Restrict ownership and TRUNCATE separately.
 - Why is a rate limit insufficient for money? Two large transfers could
   stay below a request-count limit. A rolling amount limit considers value.
+
+## 22. Read the browser client
+
+Follow [the local setup](PROJECT_STATUS.md#run-the-wallet) first. The root
+package owns Express, PostgreSQL and Kafka. The second lockfile in frontend/
+pins the tools used to turn TypeScript, React components and Tailwind CSS
+into browser assets. Anything compiled into JavaScript is public.
+
+### Trace one read
+
+```text
+frontend/index.html
+  -> frontend/src/main.tsx  (route and session gate)
+     -> Wallet.tsx          (dashboard)
+        -> useWallet.ts     (query)
+           -> api.ts        (access token in this tab)
+              -> GET /api/v1/wallet -> Express -> PostgreSQL
+        <- Query cache <- { wallet }
+     -> model.ts            (display integer paise as rupees)
+```
+
+- In `frontend/src/main.tsx`, `useSyncExternalStore` lets React follow
+  the session in `frontend/src/api.ts`. The loading state prevents
+  showing a sign-in form while a refresh is in flight. React Router
+  maps /, /send, /history, /history/:id, /notifications and /profile.
+  A static host must rewrite browser navigation to index.html.
+- Read `frontend/src/Auth.tsx` alongside
+  `src/modules/auth/controllers/auth.controller.ts`. React Hook Form
+  captures fields and Zod rejects invalid inputs before a request. Express
+  validates again and sets an HttpOnly cookie. The access token lives
+  in a module variable. JavaScript never saves a JWT to browser storage.
+- `frontend/src/Wallet.tsx` uses TanStack Query for server data. Query
+  keys include offset and page size so the overview and full activity
+  list have different entries. Balances and activity poll every 20 seconds
+  while active. Notifications poll every 10 seconds. A receipt may arrive
+  later because the outbox and consumer run independently. Check the
+  workers if money moved but the receipt is late.
+- `frontend/src/Profile.tsx` lists sessions and handles revocation and
+  password changes. `frontend/src/shared.tsx` contains password fields,
+  copy controls and request feedback. `style.css` and `Landscape.tsx`
+  define the layout and SVG artwork.
+
+### Why two locks?
+
+1. Tabs share a refresh cookie. When two tabs restore together, the first
+   holds `payflow-cookie` until the browser processes Set-Cookie. The
+   second uses the rotated credential. A concurrent 401 within the same
+   tab can reuse an already renewed token. An interruption marker makes
+   an uncertain rotation require login. A generation change clears stale
+   tabs and prevents an old request crossing to a new user.
+2. Each sender wallet has a separate lock for the compare-and-save step
+   in `frontend/src/Send.tsx`. This protects a confirmation against
+   repeated clicks and competing tabs. Neither lock coordinates different
+   devices. The durable guarantee for a given key comes from PostgreSQL
+   and `src/modules/transfers/services/transfer.service.ts`.
+
+### Trace a ₹10.25 payment
+
+In `frontend/src/model.ts`, `paise` splits decimal digits and calculates
+10 × 100 + 25 using BigInt. Conversion to a JSON number happens only
+after the result is known to be a safe positive integer. `inr` uses
+integer quotient and remainder. Avoid parsing a decimal as a floating
+point number and rounding the product.
+
+```text
+edit -> review (new UUID) -> confirm -> save terms and key -> POST /transfers
+  201 and receipt                -> success -> open detail
+  definitive refusal             -> failure -> start a new payment
+  429, timeout or lost response  -> pending -> explicit retry of saved terms
+```
+
+The TypeScript union `Stage` gives each screen only its required data.
+Pending means the browser still needs a definitive result. A 429 gives
+a wait time. A network failure can happen after COMMIT. On reload,
+`resume` validates the saved terms. `samePayment` compares fields, so
+reordering JSON properties cannot change the answer. Check the recipient
+and amount before retrying. Clearing site data can discard the only
+local copy of the key. Pending notes remain readable on this browser.
+Avoid sensitive descriptions and shared profiles.
+
+### Study the tests
+
+Run `npm --prefix frontend test` for the DOM and amount checks in
+`frontend/tests/wallet.test.tsx`. Then run `npm run build` and
+`npm --prefix frontend run e2e` with PostgreSQL, Kafka and Chrome available.
+`frontend/e2e/run.mjs` creates a disposable database and topic, starts
+the API and workers and serves an isolated build on 127.0.0.1:5177.
+Use a local development database account with CREATE DATABASE and a
+broker that allows topic setup and cleanup. Never use production settings.
+
+In `frontend/e2e/flows.mjs` find `route.fetch`. It forwards the payment to
+the real API and drops the successful response before the page sees it.
+After reload, the same request must resolve to the original transaction.
+The SQL assertions in run.mjs check the ledger pair, total paise,
+notifications, dead letters, outbox and reconciliation view. A success
+screen alone cannot establish any of those invariants.

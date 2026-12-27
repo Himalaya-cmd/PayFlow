@@ -362,3 +362,38 @@ migrations. The development Compose superuser is only for the local lab.
    sessions and require login again. Restrict logs, backups, dead letters
    and audit access. Never log Authorization, cookies, raw request bodies,
    idempotency keys or balances.
+
+## Browser client
+
+Keep the Vite package and lockfile in frontend/. The server and client
+have independent builds. The root Vitest configuration discovers backend
+tests under tests/ so its PostgreSQL setup never runs in a DOM suite.
+TanStack Query caches reads in memory. React Hook Form and Zod validate the
+forms. Mutations run explicitly and are never automatically queued offline.
+Express remains responsible for authorization, financial state and policy.
+
+All cookie-changing actions share an exclusive [Web Lock](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API)
+through response processing. Concurrent 401 handlers in a tab check whether
+another call already renewed its token. Different tabs serialize cookie
+rotation and obtain their own in-memory access tokens. No credentials are
+broadcast or persisted by JavaScript. An interruption flag prevents blind
+replay of an uncertain rotation. New logins and logout change a random
+generation marker. Old tabs forget their user and clear Query caches.
+The client fails closed without Web Locks. An aborted logout can only
+guarantee local sign-out and reports the need to revoke the earlier session.
+
+Review creates a random key. Confirmation uses a wallet-specific Web Lock
+and records the exact key, integer amount, recipient and note before sending.
+This scoped localStorage entry survives a reload or sign-in. It is readable
+by code with access to this origin, so keep secrets out of notes. Once
+resolved, a random revision replaces the terms and stops stale confirmations.
+Uncertain outcomes retain the terms. A retry must match each typed field
+and requires an explicit click. The client never derives a final decision
+from a balance change or synthesizes a pending transaction in history.
+Clearing site storage loses this recovery information. Independent devices
+cannot coordinate new keys. Investigate activity before any new payment.
+
+The interface uses a locally bundled font, Lucide icons and an original
+layered SVG river valley. Navigation becomes a bottom bar on narrow screens.
+Amounts use digit parsing and BigInt through the safe integer boundary.
+No API route, ledger rule or migration changed for this client.
