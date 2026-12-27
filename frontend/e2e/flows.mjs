@@ -1,0 +1,161 @@
+import { expect } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const open = (page, name) => page.getByRole('link', { name, exact: true }).first().click();
+const fill = (page, name, value) => page.getByLabel(name, { exact: true }).fill(value);
+const visible = (page, text) =>
+  expect(page.getByText(text, { exact: true }).first()).toBeVisible({ timeout: 20000 });
+async function login(page, base, email, password) {
+  await page.goto(base);
+  await fill(page, 'Email address', email);
+  await fill(page, 'Password', password);
+  await button(page, 'Sign in').click();
+  await visible(page, 'Available balance');
+}
+async function fits(page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+}
+export async function exercise({ browser, base, password, db }) {
+  const errors = [];
+  async function tab(ctx) {
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(25000);
+    page.setDefaultNavigationTimeout(60000);
+    page.on('pageerror', e => errors.push(e.name));
+    return page;
+  }
+  const receiver = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const mobile = await tab(receiver);
+  await mobile.goto(base);
+  await visible(mobile, 'Welcome back');
+  await fits(mobile);
+  await mobile.screenshot({ path: 'test-results/mobile.png', fullPage: true });
+  await open(mobile, 'Create account');
+  const email = randomUUID() + '@example.test';
+  await fill(mobile, 'Full name', 'Priya');
+  await fill(mobile, 'Email address', email);
+  await fill(mobile, 'Password', password);
+  await button(mobile, 'Create account').click();
+  await visible(mobile, '₹0.00');
+  const recipient = await button(mobile, 'Copy wallet ID').locator('span').innerText();
+  await fits(mobile);
+  await mobile.screenshot({ path: 'test-results/mobile-wallet.png', fullPage: true });
+  expect(
+    (await receiver.cookies()).some(
+      c => c.name === 'refreshToken' && c.httpOnly && c.sameSite === 'Strict'
+    )
+  ).toBe(true);
+  expect(await mobile.evaluate(() => document.cookie)).toBe('');
+  console.log('PASS mobile registration, cookie and wallet');
+
+  const sender = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await tab(sender);
+  await page.goto(base);
+  await visible(page, 'Welcome back');
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: 'test-results/sign-in.png' });
+  await login(page, base, 'sender@example.test', password);
+  await visible(page, '₹500.00');
+  await page.screenshot({ path: 'test-results/wallet.png', fullPage: true });
+  const second = await tab(sender);
+  await Promise.all([page.reload(), second.goto(base)]);
+  for (const p of [page, second]) {
+    await visible(p, '₹500.00');
+    expect(
+      await p.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }).includes('eyJ'))
+    ).toBe(false);
+  }
+  await open(second, 'My profile');
+  await visible(second, 'This browser');
+  console.log('PASS desktop login and two concurrent tab restores');
+
+  const review = async amount => {
+    await fill(page, 'Recipient wallet ID', recipient);
+    await fill(page, 'Amount', amount);
+    await button(page, 'Review payment').click();
+    await visible(page, 'Confirm payment');
+  };
+  for (const [amount, message] of [
+    ['501', 'Insufficient funds. Choose a smaller amount.'],
+    ['1001', 'This payment was declined by the safety policy.'],
+  ]) {
+    await review(amount);
+    await button(page, 'Confirm and send').click();
+    await visible(page, message);
+    await button(page, 'Start a new payment').click();
+  }
+  console.log('PASS insufficient funds and fraud decline');
+
+  await review('10.25');
+  await open(second, 'Send money');
+  await fill(second, 'Recipient wallet ID', recipient);
+  await fill(second, 'Amount', '10.25');
+  await button(second, 'Review payment').click();
+  await visible(second, 'Confirm payment');
+  await db.query(
+    "UPDATE request_limits SET hits=120,resets_at=now()+interval '1 minute' WHERE scope='payment'"
+  );
+  await button(page, 'Confirm and send').click();
+  await visible(page, 'Payment pending');
+  await expect(page.getByRole('status').filter({ hasText: 'Too many requests' })).toBeVisible();
+  await db.query("UPDATE request_limits SET resets_at=now() WHERE scope='payment'");
+  let committed = false;
+  // Forward to real Express, lose only the response AFTER it commits.
+  await page.route(
+    '**/api/v1/transfers',
+    async route => {
+      const res = await route.fetch({ maxRetries: 0 });
+      committed = res.status() === 201;
+      await route.abort('failed');
+    },
+    { times: 1 }
+  );
+  await button(page, 'Retry same payment').click();
+  await expect(page.getByText(/No confirmation received/)).toBeVisible({ timeout: 15000 });
+  expect(committed).toBe(true);
+  await page.reload();
+  await visible(page, 'Payment pending');
+  await button(page, 'Retry same payment').dblclick();
+  await visible(page, 'Payment successful');
+  await button(second, 'Confirm and send').click();
+  await visible(second, 'Activity changed in another tab. Check your history before sending.');
+  await open(page, 'View transaction');
+  await visible(page, 'Transaction details');
+  await visible(page, '₹10.25');
+  await open(page, 'Activity');
+  await visible(page, '−₹10.25');
+  await open(mobile, 'Notifications');
+  await visible(mobile, 'Received ₹10.25');
+  await mobile.getByText('Received ₹10.25').click();
+  await visible(mobile, 'Transaction details');
+  await fits(mobile);
+  console.log(
+    'PASS 429, lost commit response, reload, double click, history, recipient notification and detail'
+  );
+
+  const device = await browser.newContext();
+  const other = await tab(device);
+  await login(other, base, 'sender@example.test', password);
+  await open(page, 'My profile');
+  await button(page, 'Revoke').click();
+  await expect(button(page, 'Revoke')).toHaveCount(0);
+  await button(other, 'Refresh balance').click();
+  await visible(other, 'Welcome back');
+  await other.reload();
+  await visible(other, 'Welcome back');
+  await button(page, 'Sign out').click();
+  await visible(page, 'Welcome back');
+  await visible(second, 'Welcome back');
+  await open(mobile, 'Profile');
+  const changed = randomUUID();
+  await fill(mobile, 'Current password', password);
+  await fill(mobile, 'New password', changed);
+  await fill(mobile, 'Confirm new password', changed);
+  await button(mobile, 'Update password').click();
+  await visible(mobile, 'Welcome back');
+  await login(mobile, base, email, changed);
+  await visible(mobile, '₹10.25');
+  expect(errors).toEqual([]);
+  console.log('PASS session revocation, cross-tab logout and password replacement');
+}

@@ -43,6 +43,10 @@ npm-debug.log*
 
 # Test coverage
 coverage/
+frontend/test-results/
+frontend/playwright-report/
+frontend/.vite/
+frontend/*.tsbuildinfo
 
 # Docker
 docker/postgres_data/
