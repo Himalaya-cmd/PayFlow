@@ -7,11 +7,8 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./tests/setup.ts'],
     pool: 'threads',
-    poolOptions: {
-      threads: {
-        singleThread: true,
-      },
-    },
+    maxWorkers: 1,
+    fileParallelism: false,
     testTimeout: 60000,
   },
 });

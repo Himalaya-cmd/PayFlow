@@ -26,7 +26,7 @@ export const validate =
       next(new ValidationError('Request validation failed', fields));
       return;
     }
-    if ('body' in result.data) req.body = result.data['body'] as unknown;
+    if ('body' in result.data) req.body = result.data['body'];
     if ('params' in result.data) req.params = result.data['params'] as typeof req.params;
     if ('query' in result.data) req.query = result.data['query'] as typeof req.query;
     next();

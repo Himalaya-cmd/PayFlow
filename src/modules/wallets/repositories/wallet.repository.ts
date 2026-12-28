@@ -62,7 +62,7 @@ export async function createWallet(
        FROM wallets WHERE user_id = $1`,
       [input.userId]
     );
-    const wallet = existing.rows[0] as unknown as WalletRecord | undefined;
+    const wallet = existing.rows[0];
     if (!wallet) throw new Error('Wallet not found after creation');
     return toWallet(wallet);
   }
