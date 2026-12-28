@@ -6,6 +6,7 @@ import type { Completion } from './payment.js';
 
 const name = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/);
 const settings = z.object({
+  host: z.string().regex(/^[a-zA-Z0-9.-]+$/).default('127.0.0.1'),
   port: z.coerce.number().int().min(1).max(65535).default(9092),
   topic: name.default('payflow.payments.v1'),
   group: name.default('payflow.notifications.v1'),
@@ -14,6 +15,7 @@ const settings = z.object({
 // Only the event processes depend on Kafka configuration.
 export function kafkaConfig() {
   const parsed = settings.safeParse({
+    host: process.env['KAFKA_HOST'],
     port: process.env['KAFKA_PORT'],
     topic: process.env['KAFKA_TOPIC'],
     group: process.env['KAFKA_GROUP'],
@@ -26,7 +28,7 @@ export type KafkaConfig = z.infer<typeof settings>;
 export function options(config: KafkaConfig) {
   return {
     clientId: 'payflow',
-    bootstrapBrokers: ['127.0.0.1:' + config.port],
+    bootstrapBrokers: [config.host + ':' + config.port],
     timeout: 5000,
     retries: 2,
     retryDelay: 200,

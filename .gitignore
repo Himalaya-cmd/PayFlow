@@ -49,4 +49,8 @@ frontend/.vite/
 frontend/*.tsbuildinfo
 
 # Docker
+ops/secrets/
+ops/private.env
+ops/results/
+*.dump
 docker/postgres_data/

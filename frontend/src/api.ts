@@ -1,7 +1,9 @@
 import { QueryClient } from '@tanstack/react-query';
 import type { User } from './model';
 
-const root = (import.meta.env.VITE_API_ORIGIN || 'http://localhost:3000') + '/api/v1';
+const root =
+  (import.meta.env.VITE_API_ORIGIN ||
+    (import.meta.env.PROD ? window.location.origin : 'http://localhost:3000')) + '/api/v1';
 export const cache = new QueryClient({
   defaultOptions: {
     queries: { retry: false, staleTime: 8000, networkMode: 'always' },

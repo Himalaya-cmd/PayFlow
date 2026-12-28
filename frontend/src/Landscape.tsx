@@ -202,7 +202,7 @@ export function Landscape() {
       <path
         filter="url(#paper)"
         opacity=".105"
-        style={{ mixBlendMode: 'multiply' }}
+        className="mix-blend-multiply"
         d="M0 0H800V1000H0Z"
       />
       <path fill="url(#base)" d="M0 740H800V1000H0Z" />

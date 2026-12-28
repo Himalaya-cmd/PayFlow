@@ -10,6 +10,9 @@ import { runMigrations, getMigrationStatus } from '../shared/database/migrate.js
 import { closePool } from '../shared/database/pool.js';
 import { logger } from '../shared/logging/index.js';
 
+import { readFile } from 'node:fs/promises';
+import { query } from '../shared/database/pool.js';
+
 async function main(): Promise<void> {
   const command = process.argv[2];
 
@@ -18,6 +21,9 @@ async function main(): Promise<void> {
       case 'up': {
         logger.info('Running migrations...');
         await runMigrations();
+        if (process.env['APPLY_RUNTIME_GRANTS'] === '1') {
+          await query(await readFile('grants.sql', 'utf8'));
+        }
         logger.info('Migrations completed');
         break;
       }
@@ -44,7 +50,7 @@ async function main(): Promise<void> {
       }
     }
   } catch {
-    logger.error( 'Migration failed');
+    logger.error('Migration failed');
     process.exitCode = 1;
   } finally {
     await closePool();
