@@ -1,0 +1,83 @@
+name: PayFlow verification
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5434
+      DB_USER: payflow
+      DB_NAME: payflow
+      KAFKA_PORT: 9092
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+      - name: Generate disposable credentials
+        run: |
+          for key in DB_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET; do
+            value=$(openssl rand -hex 32)
+            echo "::add-mask::$value"
+            echo "$key=$value" >> "$GITHUB_ENV"
+          done
+      - run: npm ci
+      - run: npm --prefix frontend ci
+      - run: npm audit --audit-level=high
+      - run: npm --prefix frontend audit --audit-level=high
+      - run: npm run build
+      - run: npm run lint
+      - run: npm --prefix frontend run typecheck
+      - run: npm --prefix frontend run lint
+      - run: npm --prefix frontend test
+      - run: npm --prefix frontend run build
+      - run: docker compose up -d --wait --wait-timeout 180 postgres kafka
+      - run: npm run db:migrate
+      - run: npm run db:migrate:status
+      - run: npm run events:setup
+      - run: npm test
+      - run: frontend/node_modules/.bin/playwright install --with-deps chromium
+      - run: npm --prefix frontend run e2e
+        env:
+          PAYFLOW_BROWSER: chromium
+      - name: Verify the release images in a disposable network
+        env:
+          PAYFLOW_BROWSER: chromium
+        run: |
+          node ops/lab.mjs
+          files=(--project-name payflow-m6-drill --env-file ops/private.env -f ops/production.yml -f ops/drill.yml)
+          trap 'docker compose "${files[@]}" down' EXIT
+          docker compose "${files[@]}" build api web
+          docker compose "${files[@]}" up -d --wait --wait-timeout 300
+          node ops/https-smoke.mjs
+          node ops/drill.mjs load
+          node ops/drill.mjs recovery
+          node ops/verify-monitoring.mjs
+          docker compose "${files[@]}" exec -T postgres sh -s -- payflow-m6-drill < ops/restore-drill.sh
+      - name: Package verified release images
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          docker tag payflow-api:m6 payflow-api:$GITHUB_SHA
+          docker tag payflow-web:m6 payflow-web:$GITHUB_SHA
+          docker save payflow-api:$GITHUB_SHA payflow-web:$GITHUB_SHA | gzip > "$RUNNER_TEMP/payflow.tar.gz"
+          cd "$RUNNER_TEMP"
+          sha256sum payflow.tar.gz > payflow.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: payflow-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/payflow.tar.gz
+            ${{ runner.temp }}/payflow.tar.gz.sha256
+          retention-days: 7
+      - if: always()
+        run: docker compose down

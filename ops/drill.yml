@@ -1,0 +1,20 @@
+# Use only with the dedicated disposable project and fresh volumes.
+services:
+  postgres:
+    environment:
+      PAYFLOW_DISPOSABLE: payflow-m6-drill
+  api:
+    environment:
+      PAYMENT_LIMIT: '22'
+  load:
+    image: grafana/k6:1.5.0@sha256:2072ea9eafa596532d9aee0cc0e0a50cfb0e7fb703981a46179af5f4f22c5ea4
+    environment:
+      ACCESS:
+      CASE:
+      DEST:
+      K6_NO_USAGE_REPORT: 'true'
+    networks: [data]
+    profiles: [drill]
+    volumes:
+      - ./load.js:/opt/load.js:ro
+    command: [run, --quiet, /opt/load.js]
