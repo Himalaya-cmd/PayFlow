@@ -24,8 +24,8 @@ const decimal = z.string().regex(/^\d+$/).transform(Number);
 export const historySchema = z.object({
   query: z
     .object({
-      limit: decimal.pipe(z.number().int().min(1).max(100)).default('20'),
-      offset: decimal.pipe(z.number().int().min(0).max(100000)).default('0'),
+      limit: decimal.pipe(z.number().int().min(1).max(100)).prefault('20'),
+      offset: decimal.pipe(z.number().int().min(0).max(100000)).prefault('0'),
     })
     .strict(),
 });

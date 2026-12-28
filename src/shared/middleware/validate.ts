@@ -5,12 +5,12 @@
  */
 
 import type { RequestHandler } from 'express';
-import type { AnyZodObject } from 'zod';
+import type { ZodObject } from 'zod';
 import { ValidationError } from '../errors/index.js';
 
 // All current schemas are synchronous. Express 4 forwards errors via next.
 export const validate =
-  (schema: AnyZodObject): RequestHandler =>
+  (schema: ZodObject): RequestHandler =>
   (req, _res, next) => {
     const result = schema.safeParse({
       body: req.body as unknown,
