@@ -13,6 +13,7 @@
 import { type PoolClient } from 'pg';
 import { getPool, queryWithClient } from './pool.js';
 import { logger } from '../logging/index.js';
+import { transaction } from '../metrics.js';
 
 /**
  * Transaction callback signature.
@@ -29,7 +30,10 @@ export type TransactionCallback<T> = (client: PoolClient) => Promise<T>;
  */
 export async function withTransaction<T>(callback: TransactionCallback<T>): Promise<T> {
   const pool = getPool();
-  const client: PoolClient = await pool.connect();
+  const client: PoolClient = await pool.connect().catch((error: unknown) => {
+    transaction('unavailable');
+    throw error;
+  });
 
   let discard = false;
   let awaitingCommit = false;
@@ -41,11 +45,13 @@ export async function withTransaction<T>(callback: TransactionCallback<T>): Prom
     awaitingCommit = false;
     // PostgreSQL returns ROLLBACK if a callback swallowed a SQL error.
     if (commit.command !== 'COMMIT') throw new Error('Transaction did not commit');
+    transaction('commit');
     return result;
   } catch (error) {
     // A transport error during COMMIT can leave the outcome unknown.
     // Retire that session even if a later ROLLBACK appears to succeed.
     discard = awaitingCommit;
+    transaction(awaitingCommit ? 'unknown' : 'rollback');
     try {
       await client.query('ROLLBACK');
     } catch {
@@ -67,7 +73,8 @@ export async function withSavepoint<T>(
   savepointName: string,
   callback: (client: PoolClient) => Promise<T>
 ): Promise<T> {
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(savepointName)) throw new Error('Invalid savepoint name');
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(savepointName))
+    throw new Error('Invalid savepoint name');
   await queryWithClient(client, `SAVEPOINT ${savepointName}`);
   try {
     const result = await callback(client);

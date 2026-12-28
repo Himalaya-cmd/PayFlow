@@ -5,15 +5,20 @@ import { consume } from '../modules/notifications/consumer.js';
 import { closePool } from '../shared/database/index.js';
 import { kafkaConfig, publisher, setupTopic } from '../shared/events/kafka.js';
 import { logger } from '../shared/logging/index.js';
+import { monitor, workerState } from '../shared/metrics.js';
 
 const shutdown = new AbortController();
 const signal = shutdown.signal;
 for (const name of ['SIGINT', 'SIGTERM'] as const) {
-  process.once(name, () => shutdown.abort());
+  process.once(name, () => {
+    shutdown.abort();
+    setTimeout(() => process.exit(1), 30000).unref();
+  });
 }
 
 async function supervise(role: string, work: () => Promise<number>) {
   let failures = 0;
+  const exporter = monitor(role === 'notifications' ? 'notifications' : 'outbox');
   const heartbeat = setInterval(() => {
     logger.info({ role, failures }, 'Worker process alive');
   }, 30000);
@@ -27,6 +32,7 @@ async function supervise(role: string, work: () => Promise<number>) {
       } catch {
         if (signal.aborted) break;
         failures++;
+        workerState(false);
         wait = Math.min(30000, 500 * 2 ** Math.min(failures, 6));
         logger.error({ role, failures, retryMs: wait }, 'Worker operation failed');
       }
@@ -38,6 +44,7 @@ async function supervise(role: string, work: () => Promise<number>) {
     }
   } finally {
     clearInterval(heartbeat);
+    exporter?.close();
     logger.info({ role }, 'Worker stopped');
   }
 }
@@ -68,6 +75,7 @@ async function main() {
     } else if (role === 'outbox') {
       await supervise(role, async () => {
         const { claimed, published } = await publishBatch(producer.publish);
+        workerState(claimed === published, published > 0);
         return claimed === 0 || published < claimed ? 500 : 0;
       });
     } else {

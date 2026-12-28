@@ -13,13 +13,22 @@ import walletRoutes from './modules/wallets/routes/wallet.routes.js';
 import transferRoutes from './modules/transfers/routes/transfer.routes.js';
 import notificationRoutes from './modules/notifications/routes.js';
 
+import { observe, monitor } from './shared/metrics.js';
+import { healthCheck, closePool } from './shared/database/index.js';
+
 export function createApp(): Application {
   // Validate HTTP-only secrets before accepting traffic.
   void config.jwt;
   const app = express();
 
   app.disable('x-powered-by');
+  // Only enable behind the single trusted proxy that replaces X-Forwarded-For.
+  if (process.env['TRUST_EDGE'] === '1') app.set('trust proxy', 1);
+  app.use(observe);
   app.use(browserPolicy);
+  app.get('/ready', (_req, res) => {
+    void healthCheck().then(ok => res.sendStatus(ok ? 200 : 503));
+  });
   app.use(express.json({ limit: '16kb', inflate: false }));
   app.use(cookieParser());
 
@@ -74,6 +83,20 @@ export function createApp(): Application {
 export async function startServer(app: Application): Promise<void> {
   return new Promise(resolve => {
     const server = app.listen(config.port, () => {
+      const exporter = monitor('api');
+      const drain = () => {
+        if (!server.listening) return;
+        const deadline = setTimeout(() => process.exit(1), 30000);
+        deadline.unref();
+        exporter?.close();
+        server.close(() => {
+          void closePool().catch(() => {
+            process.exitCode = 1;
+          });
+        });
+      };
+      process.once('SIGTERM', drain);
+      process.once('SIGINT', drain);
       logger.info({ port: config.port, env: config.nodeEnv }, 'Server started');
       resolve();
     });

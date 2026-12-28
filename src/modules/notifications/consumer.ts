@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { completionSchema } from '../../shared/events/payment.js';
 import { subscriber, type KafkaConfig } from '../../shared/events/kafka.js';
 import { logger } from '../../shared/logging/index.js';
+import { workerState } from '../../shared/metrics.js';
 import { persistNotification, quarantine, type Position } from './repository.js';
 
 export interface Delivery extends Position {
@@ -73,6 +74,7 @@ export async function consume(config: KafkaConfig, signal: AbortSignal, handle =
       autocommit: false,
     });
     logger.info('Notification consumer started');
+    workerState(true);
     let busy = false;
     const stop = () => {
       if (!busy) stream.destroy();
@@ -84,6 +86,7 @@ export async function consume(config: KafkaConfig, signal: AbortSignal, handle =
         if (signal.aborted) break;
         busy = true;
         await handle(message);
+        workerState(true, true);
         busy = false;
         if (signal.aborted) break;
       }
