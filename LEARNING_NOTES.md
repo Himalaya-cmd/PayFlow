@@ -1024,3 +1024,109 @@ After reload, the same request must resolve to the original transaction.
 The SQL assertions in run.mjs check the ledger pair, total paise,
 notifications, dead letters, outbox and reconciliation view. A success
 screen alone cannot establish any of those invariants.
+
+## 23. M6 · Follow a payment through the private deployment
+
+Start with [the rehearsal](ops/RUNBOOK.md). Read
+[the measurements](ops/MEASUREMENTS.md) beside the code. Treat every
+opening and receipt as simulator data.
+
+```mermaid
+flowchart LR
+  UI[Browser] -->|HTTPS| Edge[NGINX]
+  Edge -->|API only| API[Express]
+  API -->|atomic commit| PG[(PostgreSQL)]
+  Publisher -->|claim and finish| PG
+  Publisher --> Broker[Kafka]
+  Broker --> Consumer
+  Consumer -->|deduplicate and store| PG
+  Grafana --> Prometheus
+  Prometheus -->|scrape| API
+  Prometheus -->|scrape| Publisher
+  Prometheus -->|scrape| Consumer
+```
+
+### Read a graph from right to left
+
+1. Open the p95 panel. In `ops/wallet.json` locate histogram_quantile.
+   The expression first takes the rate of each cumulative bucket, then
+   adds matching bucket limits, then estimates the 95th percentile. A
+   histogram preserves information that an average hides. Summing replica
+   p95s would lose the underlying request distribution.
+2. Find the fixed upper bounds in `src/shared/metrics.ts`. A 120 ms response
+   increments every bucket whose limit is at least 0.12 seconds. The histogram
+   counts events over the lifetime of one process. A scrape records those
+   counts at one instant. A rate uses consecutive scrapes and handles resets.
+   Pay attention to milliseconds in k6 versus seconds in Prometheus.
+3. Trace `src/app.ts` from observer registration to /ready, the router and
+   error handler. Closing the response updates the counter. A close before
+   completion gets its own bounded status. A transfer ID in a metric label
+   would create an ever-growing set of series. Use status classes for the
+   graph and the authenticated activity view for individual receipts.
+4. Inspect `src/shared/database/transaction.ts`. PostgreSQL can receive
+   COMMIT before a socket closes. The helper marks an uncertain acknowledgment
+   separately, retires the connection and rethrows. A commit counter includes
+   decisions and sessions. A business rejection can commit a durable refusal.
+   Count actual money movements through the journal and transactions.
+5. Review `src/cli/events.ts` and `src/modules/notifications/consumer.ts`.
+   A healthy broker connection can be idle. A stalled reader also makes
+   no progress. Check scrape success, the age of the oldest unconfirmed row,
+   broker offsets and missing receipts together. Both workers can restart
+   without introducing a new payment request.
+6. Look at `tests/operations.test.ts` and `tests/monitor-role.test.ts`.
+   The first puts a made-up identifier in a URL and forces rollback. The
+   second checks that readiness, failures and durable progress are separate.
+   Follow `ops/verify-monitoring.mjs` to see how a dashboard can be tested
+   through Grafana's datasource proxy using a deadline.
+
+### Reason about the load test
+
+A virtual user executes a sequence of requests. Shared iterations distribute
+a fixed number of operations among those users. A faster virtual user may
+perform more iterations. The shared iteration index produces distinct
+keys in the parallel case. In the retry case every request uses one key.
+Open `ops/load.js` and predict the number of successful HTTP responses,
+then predict the number of SQL payments. Check the answers in
+`ops/drill.mjs`, functions load and verify.
+
+In the competing case each 750-paise attempt is individually affordable
+against 1,000 paise. After one commit only 250 paise remain. Five competing
+requests must fail. A valid test needs both the HTTP decisions and durable
+evidence of the exact business reasons. Reconciliation alone cannot detect
+a second balanced payment mistakenly accepted under another key.
+
+The policy example distinguishes durable refusals from request throttling.
+Observe the two rule decisions after twenty successes. The next two calls
+hit the deliberately lowered drill limit. The actual bucket can be checked
+in `src/shared/middleware/security.ts`. The money rules run inside the
+transaction under the original wallet locks. A 429 can be retried later
+with unchanged terms and the same key.
+
+### What a failed connection tells you
+
+Find `route.fetch` in `frontend/e2e/flows.mjs`. It allows a real commit and
+discards the response. Compare that with stopping PostgreSQL before the
+request in `ops/drill.mjs`. Both callers lack a usable receipt. Only the
+first attempt moved funds. Retrying the original terms and key safely
+resolves either case. A broker outage then exercises a third boundary.
+The payment has committed while the notification can still be missing.
+The durable outbox retains the event until broker acknowledgment.
+
+### Release exercise
+
+Read the job in `.github/workflows/verify.yml` from the two lockfiles to
+the compressed release. In Dockerfile locate the last COPY in each stage.
+Which stage can read the migration files? Which processes receive signing
+keys? Trace them in `ops/entry.cjs` and `ops/production.yml`.
+Check `ops/init.sh`, `ops/create-roles.sql`, `src/cli/migrate.ts` and
+`ops/grants.sql` to distinguish provisioning, schema changes and runtime
+permissions. A role that owns tables can grant itself further privileges.
+The API login should have only the grants needed by existing operations.
+
+Read `ops/restore-drill.sh` before running it. A valid archive must restore
+in a separate database and pass independent financial checks. Compare
+currency totals and ordered entry fingerprints against a quiet source.
+A fingerprint detects accidental changes. A privileged actor could replace
+both the archive and a locally stored fingerprint. Protect evidence and
+archive storage separately. Avoid manually changing ledger rows when a
+difference appears. Preserve the snapshot and investigate the discrepancy.

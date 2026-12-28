@@ -397,3 +397,67 @@ The interface uses a locally bundled font, Lucide icons and an original
 layered SVG river valley. Navigation becomes a bottom bar on narrow screens.
 Amounts use digit parsing and BigInt through the safe integer boundary.
 No API route, ledger rule or migration changed for this client.
+
+## M6 · Operate the existing monolith
+
+### Release instead of granting CI infrastructure access
+
+Use disposable databases, unique broker topics, unsaved credentials and read-only
+repository permissions. GitHub runs both lockfile installs and exercises the
+release candidate before packaging the two tagged images on successful main
+pushes. Retain the checksum beside the archive for seven days. A reviewer with
+repository access can select the verified commit for private deployment.
+An automatic production rollout would require external credentials and
+rollback authority. A manual, digest-checked promotion fits this simulator.
+
+### Maintain separate process lifetimes
+
+Reuse the same compiled code for the API, migration command, topic setup,
+outbox and consumer. Separate processes allow each to drain and restart
+independently. Express checks PostgreSQL readiness. The synchronous transfer
+still commits its ledger and event together. A long Kafka outage accumulates
+a measurable queue. An exclusive dependency on broker readiness would take
+working balance transfers offline at the same time.
+
+The API and workers run as the node user with a read-only root filesystem
+and dropped capabilities. The unprivileged edge terminates TLS on loopback
+and serves the compiled wallet and API under one origin. Browser writes use
+the existing exact origin and custom CSRF header. Production refresh uses a
+Secure HttpOnly SameSite=Strict host cookie at /. Both the edge and application
+set protective headers. PRODUCTION browser assets default to the page origin.
+Only the edge appends the trusted network hop and it replaces any client-sent
+forwarding chain. Do not enable that setting on a directly accessible API.
+
+### Separate ownership and observation
+
+The PostgreSQL image bootstraps a dedicated cluster with three distinct
+login identities and the existing group policies. Migration runs with the
+schema owner, then reapplies ops/grants.sql. Workers receive their own
+restricted login and broker address. Only the API needs token secrets.
+The cluster administrator is confined to the database and operator tasks.
+The two workers share a database permission set. Separating their logins
+further would make per-worker credential rotation easier at higher operator cost.
+Named volumes preserve data across restarts. Local Compose secrets rely on
+host filesystem protection. Keep the cluster ID stable across restarts.
+
+Prometheus text format uses one opt-in Node listener per process. Counters
+and cumulative histograms use finite outcome sets. A request handler never
+asks Kafka or SQL for metrics. Only a publisher scrape reads durable work,
+and a scrape error becomes visible to the operator. Pool observations are
+per process. Request latency measures server response time. The dashboard
+aggregates bucket rates before quantile estimation. The deployment provides
+private charts and reproducible checks. Incident routing and alert thresholds
+need operator baselines.
+
+### Rehearse failures on a closed network
+
+An explicit override and database marker limit the k6 harness and service
+interruptions to the rehearsal installation. Opening funding is an INSERT
+in the marked deployment. New senders allow exact checks without deleting
+state, changing financial history or disabling policy. The disposable API
+window is 22. This intentionally exercises both durable risk denials and 429.
+Each scenario checks the original rules, balance sum, immutable pairing and
+outbox. Use PostgreSQL as evidence when an HTTP result is uncertain.
+Only the drill's restore probe and its own temporary dump are removed on
+success. The SQL migrations, payment algorithm and accounting history remain
+authoritative. See [operating boundaries](ops/RUNBOOK.md).

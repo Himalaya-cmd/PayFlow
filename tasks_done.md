@@ -14,5 +14,7 @@ The historical M2 failure list has been superseded by the full integration suite
 | M5 | Session security, CSRF, controls on request rates and payment risk, roles and demo provisioning | openapi.yaml, ops/grants.sql, src/cli/demo.ts |
 | Browser | React wallet, confirmation, recovery, history, notifications and account controls | frontend/src, frontend/tests, frontend/e2e |
 
-Independent review of the frontend is next. M6 has not started.
+| M6 | Private Docker stack, release gates, bounded monitoring, k6, recovery and restore rehearsals | .github/workflows/verify.yml, src/shared/metrics.ts, ops/RUNBOOK.md, ops/MEASUREMENTS.md |
+
+Independent review of the deployment and measured evidence is next.
 PayFlow only simulates transfers. Never use real credentials or funds.

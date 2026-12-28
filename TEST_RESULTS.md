@@ -1,3 +1,59 @@
+# M6 production readiness verification
+
+The [GitHub workflow](https://github.com/Himalaya-cmd/PayFlow/actions/runs/52366504849) succeeded on
+`159c89d60376f079d28e9fdd97658d681eb94026`. Both suites, Playwright, PostgreSQL, Kafka,
+the release rehearsal and restore passed on Ubuntu. The run uploaded a
+90,745,486-byte artifact with both SHA-tagged images and the checksum.
+See ops/MEASUREMENTS.md for the independent runner checks.
+
+At the reviewed browser checkpoint the repository had 105 tests. The
+rehearsal used Docker Desktop and separate schema, browser and outage
+fixtures. Development volumes and personal accounts were outside the drills.
+Exact workload inputs, timings and SQL assertions are in
+[measurements](ops/MEASUREMENTS.md). See the [rehearsal](ops/RUNBOOK.md)
+for the Compose arguments and local dependencies.
+
+| Verification | Observed result |
+| --- | --- |
+| npm run build and npm run lint | Both passed after removal of one redundant wallet row cast |
+| npm run db:migrate:status | V001 through V015 applied, none pending. Fresh rehearsal executed migrations and runtime grants. Restart rechecked the same history |
+| npm test | 107 passed in 17 files, 0 failed, 0 skipped, 169.82 seconds with real PostgreSQL and Kafka |
+| npm --prefix frontend run typecheck, lint, build | All passed. Rollup stripped two Zod comment annotations during bundling |
+| npm --prefix frontend test | 12 passed in 1 file in 8.58 seconds, 0 failed or skipped |
+| npm --prefix frontend run e2e | Full real Playwright scenario passed. Browser reconciliation found one posting pair, one receipt and 50,000 paise conserved |
+| npm audit in both packages | Both reported zero vulnerabilities after the updates. The backend production-only audit was also clean |
+| Docker multi-stage builds | Both passed. Private stack started with all eight persistent services healthy. Migration and topic commands exited zero |
+| node ops/https-smoke.mjs | Passed with the ephemeral local certificate pinned. Verified HTTPS account creation, CSP, HSTS, metrics boundary, Secure HttpOnly Strict host cookie and reload |
+| node ops/drill.mjs load | 94/94 checks, exact HTTP thresholds and ledger assertions passed |
+| node ops/drill.mjs recovery | PostgreSQL offline, Kafka unavailable, both worker restarts and same-key recovery passed |
+| node ops/verify-monitoring.mjs | Three healthy scrapes, two ready workers, empty queue and all ten authenticated dashboard panel queries verified |
+| ops/restore-drill.sh and ops/check.sql | Restored into a new probe. 104 payments, 208 entries, 104 receipts, INR 17,000 paise. Zero reconciliation issues, unpublished events or dead letters |
+
+The browser suite drops a response after a real financial commit, reloads
+the page and retries the original request. Its PostgreSQL check found one
+debit and credit pair. Kafka tests also cover abandoned claims, stale leases,
+receiver restart, poison events and repeated delivery. The isolated k6
+rehearsal uses a separate database. Never add its fixtures to the browser totals.
+
+### Engineering corrections
+
+The first production audit reported one high-severity Zod finding. Zod 4
+required pre-transform defaults and the updated validation type. Backend
+development tooling initially reported 13 findings including four critical.
+The Vitest and TypeScript ESLint updates left a transitive cross-spawn
+advisory, which the compatible lockfile fix cleared. The upgraded linter
+detected a redundant type assertion. The wallet query already specifies
+the record type. The existing missing-row guard remains in place.
+Vitest warns about future native config loading for the CommonJS package.
+The current loader completed the suite.
+
+Other fixes during rehearsal covered a private certificate probe, response
+threshold counters, the worker recovery observation window and Windows
+standard input during shell restore. Consult [the drill log](ops/MEASUREMENTS.md).
+These checks do not quantify resource exhaustion, failover time, or
+production capacity. The audit covers npm dependencies. A separate base
+image review remains a release responsibility.
+
 # Wallet frontend verification
 
 The baseline was 74d1957. These checks used the real Express app,

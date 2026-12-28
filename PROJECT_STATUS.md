@@ -1,9 +1,31 @@
-# PayFlow · Wallet frontend
+# PayFlow · M6 production readiness
 
 The modular monolith now has durable sessions, rotating cookie credentials,
 request throttling and auditable transfer policy checks. PostgreSQL remains
 authoritative. The React browser client uses the real simulator API. No
-external payment integration is present. M6 remains on hold for independent review.
+external payment integration is present. The user authorized M6 after the browser checkpoint.
+
+## Private release rehearsal
+
+Use [the runbook](ops/RUNBOOK.md) for a dedicated installation, including
+startup, dashboard access, isolated failures, backup verification and rollback.
+See [M6 measurements](ops/MEASUREMENTS.md) for the actual HTTP distributions,
+ledger checks and expected denials. No SQL history change was needed.
+V015 remains current. A dedicated PostgreSQL owner applies the existing
+migrations and runtime grants. The API, outbox relay and notification process
+share the backend image and use different privileges from the owner.
+
+The [verification workflow](.github/workflows/verify.yml) checks npm lockfiles,
+audits dependencies, builds both packages, runs real PostgreSQL, Kafka and
+Playwright checks and rehearses the Compose stack. A passing main push
+packages the tested images with a SHA-256 file. Promotion requires an operator.
+M6 verification covers one private host. Track longer workloads, failover,
+external alert delivery, protected off-host backups and a release image scan
+before any broader rollout.
+
+The [verified main release](https://github.com/Himalaya-cmd/PayFlow/actions/runs/52366504849) passed GitHub Actions at
+`159c89d`. Use the full commit SHA for the downloadable image tags.
+The local and hosted rehearsals passed.
 
 ## Run the wallet
 
@@ -164,7 +186,7 @@ can shift when new payments arrive.
 
 ## Remaining scope
 
-Review the browser client before starting any M6 work. Production TLS, private network access,
+For a deployment outside the private rehearsal, trusted TLS, private network access,
 secret distribution and separation of actual deployment identities are operator
 responsibilities. The local Compose identity remains an administrative development
 account. The original disposable database credential exists in early history.
