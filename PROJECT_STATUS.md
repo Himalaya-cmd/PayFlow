@@ -3,14 +3,15 @@
 Current schema V018. Start PostgreSQL, Redis and Kafka before integration
 tests. For a new installation follow [the quickstart](README.md#try-it-locally).
 For an upgrade, take a backup and follow [the runbook](ops/RUNBOOK.md)
-including role changes. GitHub Actions passed the M10 commit 8177813
-in [run 52999383390](https://github.com/Himalaya-cmd/PayFlow/actions/runs/52999383390).
+including role changes. GitHub Actions passed the audited application d1449e7
+in [run 53004108628](https://github.com/Himalaya-cmd/PayFlow/actions/runs/53004108628).
 Check the README badge for subsequent revisions.
 
-The marked lab completed all nine scenarios twice. Its restored database
-had 4,000 transfers, 8,000 ledger entries and zero discrepancies.
-The [measurements](ops/RELIABILITY.md) describe the worker restart and
-short local benchmarks. No public deployment has been made.
+The marked lab completed all nine scenarios three times. Its latest restore
+had 22,756 transfers, 45,512 ledger entries and zero discrepancies.
+The [measurements](ops/RELIABILITY.md) describe the worker restart, the
+short comparisons and two five-minute runs. See [AUDIT.md](AUDIT.md)
+for the release review. No public deployment has been made.
 
 ## Historical M6 production readiness checkpoint
 

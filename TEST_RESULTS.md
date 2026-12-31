@@ -465,3 +465,26 @@ synchronized Playwright with each mounted form. Frontend lint and real
 Chrome passed with HTTP 200 for both login and checkout preview, QR
 rendering, sale, return, lost top-up response, retry, reconciliation and
 conservation. All four transfers produced paired postings and notifications.
+
+
+## Five-minute k6 workloads and recovery evidence
+
+The marked local lab passed 9/9 scenarios a third time. The driver
+observed 260 HTTP attempts, 50 committed payments and 100 entries before
+the two sustained legs. With 8 VUs across 4 independent wallet pairs,
+PostgreSQL admission recorded 8,804 paid in five minutes and Redis admission
+9,902 in five minutes. No k6 infrastructure errors, business declines or
+throttles. See ops/RELIABILITY.md for latency and resource distributions.
+
+Restoring into a separate database matched 18 migrations, 22,756 payments,
+45,512 ledger rows, the ordered fingerprint, 22,756 outbox rows, 22,756
+receipts, no notification dead letters and no issues. A scheduled run
+recorded 1,001,632,300 paise in both openings and balances. The deployed
+API login lacked SELECT on signing_key and the worker login retained it.
+HTTPS Playwright compared the lab JSON with the restricted API and tested
+both viewport widths. All ten dashboard queries and four Prometheus targets
+were verified. Both local Compose projects were stopped with volumes retained.
+
+GitHub Actions [53004108628](https://github.com/Himalaya-cmd/PayFlow/actions/runs/53004108628)
+passed d1449e7 including Chromium checkout, both package checks, the
+disposable release network, HTTPS, recovery and backup restore.

@@ -236,8 +236,22 @@ These measurements describe short local runs only.
 During the broker outage the ledger committed ahead of delivery. The second
 run required a notification worker restart after publication. Four additional
 relay attempts, one observed queued event and zero final backlog were
-recorded. The final restore matched 4,000 transactions, 8,000 entries and
-4,000 receipts with zero reconciliation issues.
+recorded. That restore matched 4,000 transactions and 8,000 entries.
+
+The dashboard screenshot shows a third run with five minutes per mode.
+All 18,706 k6 payments settled. No requests were throttled or declined
+during these two legs. The nine separate scenarios exercised contention,
+business rejections and delivery failures.
+
+| Admission | Requests/s | p50 ms | p95 ms | p99 ms | Infrastructure errors |
+|---|---:|---:|---:|---:|---:|
+| PostgreSQL fallback | 29.33 | 145.51 | 471.28 | 642.19 | 0 |
+| Redis bucket | 32.99 | 142.56 | 305.10 | 416.71 | 0 |
+
+Host load varied during these sequential measurements. The final restore
+matched 22,756 cumulative transactions, 45,512 ledger entries and 22,756
+receipts. It reported zero discrepancies and 1,001,632,300 paise,
+equal to the recorded openings including the new fixtures.
 
 ## Security and operating limits
 
@@ -279,5 +293,5 @@ trees, the real services, Chrome flows, images, failure recovery, dashboard
 queries and a database restore. The badge follows the current main branch.
 
 Read the [API walkthrough](API.md), [OpenAPI contract](openapi.yaml), [architecture](ARCHITECTURE.md),
-[decisions](DECISIONS.md), [study guide](LEARNING_NOTES.md) and
+[decisions](DECISIONS.md), [study guide](LEARNING_NOTES.md),
 [operational runbook](ops/RUNBOOK.md) and [release review](AUDIT.md).

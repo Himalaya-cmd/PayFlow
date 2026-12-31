@@ -100,3 +100,51 @@ and checked durable progress again. Worker termination separately exercised
 a killed outbox process. Both queues drained. Final cumulative counts were
 4,000 payments, 8,000 entries, 4,000 receipts, zero unpaid publications,
 zero dead letters, zero discrepancies and 1,000,827,200 total paise.
+
+## Third run with sustained traffic
+
+On the same host on 31 December 2026, the audited backend repeated all nine
+scenarios against 4,000 existing payments. The [operator capture](../docs/reliability.png)
+shows per-scenario requests, outcomes, latency, entries, queue samples,
+publish retries and discrepancies. There were 260 HTTP attempts including
+the lost response and 50 new payments. Each scenario drained to zero and
+reconciled. The broker drill measured 116.11 ms for the payment and about
+128 seconds for the outage sequence through initiating consumer recovery.
+The relay claimed five additional attempts. The driver restarted the
+consumer after 45 seconds without a receipt and checked for durable
+delivery before proceeding. Scenario elapsed time excludes the final drain.
+
+With SOAK=1, four fresh pairs served eight virtual users for five minutes
+per mode. The same actors performed both legs. The intervals include
+the configured 80 ms iteration delay in throughput. HTTP durations exclude
+that delay. All 18,706 k6 requests paid. No throttles, business rejections,
+infrastructure errors or additional publication claims occurred in either leg.
+
+| Admission | Paid | Entries | Requests/s | p50 ms | p95 ms | p99 ms | Max ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| PostgreSQL fallback | 8,804 | 17,608 | 29.33 | 145.51 | 471.28 | 642.19 | 1,119.24 |
+| Redis bucket | 9,902 | 19,804 | 32.99 | 142.56 | 305.10 | 416.71 | 688.46 |
+
+Docker CPU is a percentage of one logical CPU. CPU percentiles use
+nearest rank. Memory is the highest sampled value. Sampling can miss
+short spikes. The samples came from the driver on the same host.
+
+| Leg | Container | Samples | Median CPU | p95 CPU | Highest MiB |
+|---|---|---:|---:|---:|---:|
+| Fallback | API | 49 | 62.08% | 143.02% | 120.7 |
+| Fallback | PostgreSQL | 49 | 141.78% | 175.48% | 111 |
+| Redis | API | 48 | 74.69% | 147.94% | 153.7 |
+| Redis | PostgreSQL | 48 | 169.26% | 219.15% | 137 |
+| Redis | Redis | 48 | 3.62% | 8.20% | 5.312 |
+
+Local browser verification and development services overlapped parts of the
+fallback leg. Redis ran second with a larger transaction history. The median
+latencies were close, while tail latency differed more. Both modes continued
+to spend most sampled CPU in PostgreSQL. Use alternating runs with controlled
+host load and query-level profiling before attributing the difference to Redis.
+
+The separate restore matched all 18 migrations, the ordered ledger fingerprint,
+22,756 transactions, 45,512 entries, 22,756 outbox rows and 22,756 receipts.
+The final INR sum and opening sum were both 1,001,632,300 paise. The driver
+added 805,100 paise of recorded fixture openings before workloads. No pending
+publications, missing receipts, dead letters or reconciliation issues remained.

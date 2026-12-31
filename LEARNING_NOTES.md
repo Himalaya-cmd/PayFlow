@@ -1224,3 +1224,15 @@ back to sign-in can itself point to the validated checkout path. See
 frontend/src/Auth.tsx. In frontend/e2e/flows.mjs the registration and
 login forms share labels. Wait for each heading before filling credentials
 and check the browser URL, login response and checkout GET separately.
+
+
+## Five-minute k6 workloads and recovery evidence
+
+In ops/reliability.mjs compare scenario, snapshot and verify with
+ops/traffic.js, handleSummary. The former measures end-to-end HTTPS and
+checks differences in authoritative SQL counts. The latter measures repeated
+HTTP requests across four independent pairs inside Docker. Explain why
+a 116 ms payment can coexist with over two minutes of broker recovery,
+and why CPU percentages above 100 are plausible on the eight-thread host.
+Use the [resource table](ops/RELIABILITY.md#third-run-with-sustained-traffic)
+to distinguish sample peaks from service capacity.
