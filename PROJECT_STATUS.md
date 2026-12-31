@@ -228,3 +228,11 @@ Start PostgreSQL, Kafka and Redis for the suite. The Redis test uses
 buckets. A missing URL uses PostgreSQL alone. Run npm run worker:reconcile
 with worker privileges after applying V018. See ops/RUNBOOK.md for
 database grants, proxy configuration and operator provisioning.
+
+
+## M10 · Payment Reliability Lab
+
+Use ops/RUNBOOK.md and the fixed disposable project for local drills.
+The lab measures actual HTTPS submissions and separate k6 traffic.
+Only a validated mounted report is available to operators on the marked
+installation. No drill command is available to a browser.

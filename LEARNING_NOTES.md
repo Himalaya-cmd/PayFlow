@@ -1171,3 +1171,15 @@ and then tests/operator.test.ts. Look for an intentional mismatch surviving
 two reads. src/cli/reconcile.ts records checks on a timer. Trace the issue
 count through src/shared/metrics.ts to ops/alerts.yml and the operator screen
 in frontend/src/Operator.tsx.
+
+
+## M10 · Payment Reliability Lab
+
+Follow scenario in ops/reliability.mjs and the discarded response in
+ops/drill.mjs. Why verify notifications separately from publication?
+Inspect the nine checks, then compare the burst percentiles with the sustained
+k6 traffic in ops/traffic.js. Look for rejection versus infrastructure counters.
+In tests/concurrency.test.ts find the held wallet lock. Open admitPayment
+in src/modules/transfers/repositories/payment.repository.ts. Which historical
+rows make an early replay safe? Follow the validated results from
+src/modules/operator/lab.ts into frontend/src/Lab.tsx.

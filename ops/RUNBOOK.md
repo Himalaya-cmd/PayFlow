@@ -233,6 +233,39 @@ PostgreSQL queue counts and request_limits. Observe payflow_redis_fallbacks_tota
 payflow_redis_hits_total and payflow_redis_misses_total. A payment burst can
 straddle independent windows. Losing Redis cannot erase any payment key.
 Do not expose Redis, the exporter or direct API externally. The proxy is
-assigned 172.30.73.10 on 172.30.73.0/24. Choose an unused subnet and update
+assigned 172.30.73.250 on 172.30.73.0/24. Choose an unused subnet and update
 both the static address and TRUSTED_PROXY_IP together if this range overlaps.
 With no TRUSTED_PROXY_IP the API ignores forwarded client IPs.
+
+
+## Payment Reliability Lab
+
+Never place this overlay on a shared or live cluster. First finish the
+private rehearsal above with the exact named project and fixture marker.
+Keep the development installation separate. Do not create personal accounts
+on this cluster. Restart the same named volumes using the same secrets.
+The guard checks local Docker context, both marker values, database identity
+and fixture accounts. The driver uses fixed commands, fixed targets and
+loopback TLS. The API only reads a mounted report. There is no run endpoint.
+
+~~~powershell
+$lab = $files + @('-f','ops/reliability.yml')
+New-Item -ItemType Directory -Force ops/results | Out-Null
+docker compose @lab up -d --wait --wait-timeout 300
+node ops/drill.mjs lab
+node ops/verify-monitoring.mjs
+docker compose @lab stop
+~~~
+
+For a longer run set SOAK to 1 before the driver. Each k6 leg then lasts
+five minutes. Sign-in happens before the scenarios. If the total approaches
+the 15 minute token lifetime, authentication errors fail the run. Start with
+fresh tokens on another run. The lab increases throttle and velocity thresholds
+only for its own API to admit the concurrent burst. The earlier load mode uses
+the fixed PostgreSQL limiter to verify exact boundary decisions independently
+of Redis refill time. Remove the lab override before testing those limits.
+After any failure check that Redis, Kafka and both workers are healthy and
+drained. Keep the original volume. A partial report lacks finishedAt.
+Use ops/results/latest.json locally or inspect it in Operations on the
+marked stack. No Docker access is required from the browser. Results are
+generated artifacts and stay out of Git. Never share volumes or secret files.

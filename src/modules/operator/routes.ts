@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { labReport } from './lab.js';
 import { z } from 'zod';
 import { query, withTransaction } from '../../shared/database/index.js';
 import { AuthorizationError, ConflictError } from '../../shared/errors/index.js';
@@ -70,7 +71,7 @@ operator.get(
         audit: audit.rows,
       };
     });
-    res.json(report);
+    res.json({ ...report, lab: await labReport() });
   })
 );
 operator.post(

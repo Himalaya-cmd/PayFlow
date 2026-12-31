@@ -410,3 +410,16 @@ p50/p95/p99 were 3.23/11.14/11.93 ms, Redis 1.98/12.59/18.09 ms. One
 initial miss, 100 hits and no fallbacks. All payloads matched. The median
 improved and 100 SQL summaries were avoided. Tail latency increased.
 This excludes HTTP and does not establish end-to-end capacity.
+
+
+## M10 · 31 December 2026
+
+The [lab journal](ops/RELIABILITY.md) records both nine-scenario runs
+and all four k6 legs. The optimized run used 4,000 cumulative transfers.
+The driver restarted the stalled notification process after publication.
+The restricted API report matched the file. Chrome verified desktop and
+mobile width. Four Prometheus targets, three workers and all ten Grafana
+queries passed. Docker images built. 50/50 targeted backend tests passed
+after correcting a webhook fixture that assumed queue order. The receiver
+now acknowledges a specific sale on its second attempt regardless of ties.
+M9 hosted verification passed at 63f46a6.

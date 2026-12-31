@@ -3,7 +3,7 @@ WORKDIR /app
 COPY package*.json tsconfig.json ./
 RUN npm ci --no-fund --no-audit
 COPY src src
-RUN npm run build && npm prune --omit=dev
+RUN npm run build && npm prune --omit=dev --no-audit --no-fund
 
 FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS runtime
 ENV NODE_ENV=production

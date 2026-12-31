@@ -122,7 +122,7 @@ services:
       PORT: 3000
       METRICS_HOST: 0.0.0.0
       METRICS_PORT: 9464
-      TRUSTED_PROXY_IP: '172.30.73.10'
+      TRUSTED_PROXY_IP: '172.30.73.250'
       REDIS_URL: redis://redis:6379
     secrets:
       - source: api
@@ -154,7 +154,7 @@ services:
     ports: ["127.0.0.1:${HTTPS_PORT:-8443}:8443"]
     networks:
       edge: {}
-      data: {ipv4_address: 172.30.73.10}
+      data: {ipv4_address: 172.30.73.250}
   prometheus:
     image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
     restart: unless-stopped

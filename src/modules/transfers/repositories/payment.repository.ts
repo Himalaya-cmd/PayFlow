@@ -16,20 +16,29 @@ interface Payment {
 // A unique-key wait can finish after this statement's snapshot. Read in a new statement.
 export async function admitPayment(userId: string, input: TransferInput) {
   const terms = [userId, input.idempotencyKey, input.toWalletId, input.amountPaise];
-  await query(
+  const inserted = await query<{ source_wallet_id: string }>(
     `INSERT INTO payment_requests
        (source_wallet_id, idempotency_key, destination_wallet_id, amount, description)
      SELECT w.id, $2::text, $3::uuid, $4::bigint, $5::text FROM wallets w WHERE w.user_id=$1
        AND NOT EXISTS (SELECT FROM transactions t WHERE t.source_wallet_id=w.id
                        AND t.idempotency_key=$2::text)
-     ON CONFLICT (source_wallet_id, idempotency_key) DO NOTHING`,
+     ON CONFLICT (source_wallet_id, idempotency_key) DO NOTHING RETURNING source_wallet_id`,
     [...terms, input.description ?? null]
   );
-  const result = await query<{ id: string; matches: boolean; description: string | null }>(
+  if (inserted.rows[0]) return { sourceId: inserted.rows[0].source_wallet_id };
+  const result = await query<{
+    id: string;
+    matches: boolean;
+    description: string | null;
+    transaction_id: string | null;
+    balance_after: string | null;
+  }>(
     `SELECT w.id, p.destination_wallet_id=$3::uuid AND p.amount=$4
-           AS matches, p.description
+           AS matches, p.description,p.transaction_id,d.balance_after
      FROM wallets w LEFT JOIN payment_requests p
        ON p.source_wallet_id=w.id AND p.idempotency_key=$2
+     LEFT JOIN ledger_entries d ON d.transaction_id=p.transaction_id
+       AND d.wallet_id=w.id AND d.entry_type='debit' AND p.state='completed'
      WHERE w.user_id=$1`,
     terms
   );
@@ -38,7 +47,15 @@ export async function admitPayment(userId: string, input: TransferInput) {
   if (!source.matches || (source.description?.trim() || undefined) !== input.description) {
     throw new IdempotencyError();
   }
-  return source.id;
+  // V008 and V009 freeze the pair and decision. A committed replay never
+  // needs today's wallet balance and can avoid the contended wallet lock.
+  if (source.transaction_id && source.balance_after !== null) {
+    return {
+      sourceId: source.id,
+      receipt: { transactionId: source.transaction_id, balance: source.balance_after },
+    };
+  }
+  return { sourceId: source.id };
 }
 
 export async function lockPayment(client: PoolClient, source: string, key: string) {

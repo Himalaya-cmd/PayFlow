@@ -1,0 +1,24 @@
+# Only layered over drill.yml on the marked local Docker project.
+services:
+  api:
+    environment:
+      PAYFLOW_DISPOSABLE: payflow-m6-drill
+      REDIS_URL: redis://redis:6379
+      PAYMENT_LIMIT: '10000'
+      LOGIN_LIMIT: '150'
+      FRAUD_MAX_FAILURES: '1000'
+      FRAUD_MAX_PAYMENTS: '10000'
+    volumes:
+      - ./results:/lab:ro
+  traffic:
+    image: grafana/k6:1.5.0@sha256:2072ea9eafa596532d9aee0cc0e0a50cfb0e7fb703981a46179af5f4f22c5ea4
+    environment:
+      ACTORS:
+      RUN:
+      SOAK:
+      K6_NO_USAGE_REPORT: 'true'
+    networks: [data]
+    profiles: [drill]
+    volumes:
+      - ./traffic.js:/opt/traffic.js:ro
+    command: [run, --quiet, /opt/traffic.js]

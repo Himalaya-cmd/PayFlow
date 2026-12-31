@@ -4,6 +4,24 @@ import request from 'supertest';
 import { getPool, query } from '../src/shared/database/index.js';
 import { app, path, funded, send, checkState } from './transfer-fixtures.js';
 
+it('replays the immutable debit even while a newer payment holds wallet locks', async () => {
+  const a = await funded(50),
+    b = await funded(0);
+  const receipt = await send(a, b, 10).expect(201);
+  await send(a, b, 15, 'later').expect(201);
+  const gate = await getPool().connect();
+  try {
+    await gate.query('BEGIN');
+    await gate.query('SELECT id FROM wallets WHERE id=$1 FOR UPDATE', [a.id]);
+    expect((await send(a, b, 10).expect(201)).body).toEqual(receipt.body);
+    await send(a, b, 11).expect(409);
+  } finally {
+    await gate.query('ROLLBACK');
+    gate.release();
+  }
+  await checkState(a, b, 25, 25, 2);
+});
+
 it('rejects invalid payments without changing financial state', async () => {
   const a = await funded(100);
   const b = await funded(0);

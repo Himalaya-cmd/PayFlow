@@ -111,7 +111,11 @@ it('signs actual HTTP requests and retries with the same event before quarantine
           .update(req.headers['payflow-timestamp'] + '.' + data)
           .digest('hex');
       ids.push(JSON.parse(data).id);
-      res.writeHead(ids.length === 2 ? 204 : 503).end();
+      // Only the sale succeeds on its second attempt. Other events exhaust
+      // their own budgets, regardless of the order of equally due jobs.
+      const sale = JSON.parse(data).transactionId === tx;
+      const attempts = ids.filter(id => id === ids.at(-1)).length;
+      res.writeHead(sale && attempts === 2 ? 204 : 503).end();
     });
   });
   server.listen(0, '127.0.0.1');
@@ -123,7 +127,7 @@ it('signs actual HTTP requests and retries with the same event before quarantine
     const count = Number(
       (await query('SELECT count(*) FROM merchant_deliveries')).rows[0]?.['count']
     );
-    for (let i = 0; i < (count - 1) * 5 + 1; i++) {
+    for (let i = 0; i < (count - 1) * 5 + 2; i++) {
       expect(await deliver(url)).toBe(true);
       if (i === 0)
         expect(
@@ -135,6 +139,14 @@ it('signs actual HTTP requests and retries with the same event before quarantine
     expect(valid).toBe(true);
     expect(new Set(ids).size).toBe(count);
     expect(await deliver(url)).toBe(false);
+    expect(
+      (
+        await query(
+          'SELECT FROM merchant_deliveries WHERE transaction_id=$1 AND delivered_at IS NOT NULL AND attempts=2',
+          [tx]
+        )
+      ).rowCount
+    ).toBe(1);
     expect(
       (await query('SELECT FROM merchant_deliveries WHERE dead_at IS NOT NULL AND attempts=5'))
         .rowCount

@@ -41,6 +41,7 @@ it('restricts investigations, rejects privilege escalation, audits one valid rep
     await query('UPDATE wallets SET balance=balance+1 WHERE id=$1', [b.id]);
     expect((await query('SELECT reconcile_now() issues')).rows[0]?.['issues']).toBe('1');
     const { body } = await report(a).expect(200);
+    expect(body).not.toHaveProperty('lab');
     expect(body.payments[0].rule).toBe('allow');
     expect(body.runs[0].details[0].issue).toBe('wallet_mismatch');
     expect(body.audit).toHaveLength(1);

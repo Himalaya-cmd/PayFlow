@@ -48,7 +48,13 @@ function rejection(code: FailureCode, available?: number) {
 }
 
 async function processPayment(userId: string, input: TransferInput) {
-  const sourceId = await admitPayment(userId, input);
+  const { sourceId, receipt } = await admitPayment(userId, input);
+  if (receipt)
+    return {
+      sourceId,
+      transactionId: receipt.transactionId,
+      balanceAfter: parseBalance(receipt.balance),
+    };
   return withTransaction(async client => {
     await client.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
     return settle(client, userId, input, sourceId);

@@ -6,6 +6,7 @@ services:
   api:
     environment:
       PAYMENT_LIMIT: '22'
+      REDIS_URL: ''
   load:
     image: grafana/k6:1.5.0@sha256:2072ea9eafa596532d9aee0cc0e0a50cfb0e7fb703981a46179af5f4f22c5ea4
     environment:

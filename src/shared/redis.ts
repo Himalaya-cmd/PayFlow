@@ -28,7 +28,7 @@ export function createRedis(endpoint: string) {
   return client;
 }
 async function optional<T>(work: (client: Redis) => Promise<T>): Promise<T | undefined> {
-  const url = endpointSchema.parse(process.env['REDIS_URL']);
+  const url = endpointSchema.parse(process.env['REDIS_URL'] || undefined);
   if (!url) return;
   if (Date.now() < retryAt) {
     redisStats.fallbacks++;

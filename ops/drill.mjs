@@ -6,6 +6,7 @@ import { request } from 'node:https';
 import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import { lab } from './reliability.mjs';
 
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 const project = 'payflow-m6-drill';
@@ -19,6 +20,7 @@ const compose = [
   'production.yml',
   '-f',
   'drill.yml',
+  ...(['lab', 'inspect'].includes(process.argv[2]) ? ['-f', 'reliability.yml'] : []),
 ];
 const invoke = (args, input, vars = {}) =>
   execFileSync('docker', [...compose, ...args], {
@@ -47,7 +49,7 @@ const sql = input =>
   );
 const base = 'https://localhost:8443';
 const ca = readFileSync('secrets/cert');
-const api = (path, body, token) =>
+const api = (path, body, token, lose = false) =>
   new Promise((resolve, reject) => {
     const req = request(
       base + '/api/v1/' + path,
@@ -64,6 +66,13 @@ const api = (path, body, token) =>
         },
       },
       res => {
+        if (lose) {
+          // Express sends these headers only after PostgreSQL confirms commit.
+          assert.equal(res.statusCode, 201);
+          res.destroy();
+          resolve({ status: 'lost' });
+          return;
+        }
         let data = '';
         res.on('data', chunk => (data += chunk));
         res.on('end', () => {
@@ -76,10 +85,10 @@ const api = (path, body, token) =>
       }
     );
     req.on('error', () => reject(Error('API unavailable')));
-    req.setTimeout(15000, () => req.destroy());
+    req.setTimeout(60000, () => req.destroy());
     req.end(body ? JSON.stringify(body) : undefined);
   });
-async function poll(label, fn, timeout = 120000) {
+async function poll(label, fn, timeout = 240000) {
   const end = Date.now() + timeout;
   do {
     if (await fn()) return;
@@ -207,17 +216,27 @@ async function recovery() {
   console.log('Workers restarted and replay reconciled');
 }
 try {
+  assert.ok(!process.env.DOCKER_HOST, 'Do not override the Docker endpoint');
+  const endpoint = JSON.parse(
+    execFileSync('docker', ['context', 'inspect'], { encoding: 'utf8' })
+  )[0].Endpoints.docker.Host;
+  assert.match(endpoint, /^(unix:\/\/\/|npipe:\/\/\/\/\.\/pipe\/)/, 'Local Docker only');
+  assert.equal(invoke(['exec', '-T', 'postgres', 'printenv', 'PAYFLOW_DISPOSABLE']), project);
   assert.equal(sql("SELECT current_database()='payflow' AND current_user='provisioner'"), 't');
   assert.equal(
-    sql("SELECT count(*) FROM users WHERE (full_name<>'Drill' OR email NOT LIKE '%@example.test') AND id NOT IN (SELECT user_id FROM wallets JOIN treasury ON id=wallet_id)"),
+    sql(
+      "SELECT count(*) FROM users WHERE (full_name<>'Drill' OR email NOT LIKE '%@example.test') AND id NOT IN (SELECT user_id FROM wallets JOIN treasury ON id=wallet_id)"
+    ),
     '0',
     'Only rehearsal fixtures allowed'
   );
-  assert.equal(invoke(['exec','-T','postgres','printenv','PAYFLOW_DISPOSABLE']),project);
   const mode = process.argv[2];
-  if (mode === 'load') await load();
+  if (mode === 'lab') await lab({ api, fixture, invoke, sql, settled, poll, compose });
+  else if (mode === 'inspect')
+    await (await import('./lab-browser.mjs')).inspectLab({ api, sql, invoke });
+  else if (mode === 'load') await load();
   else if (mode === 'recovery') await recovery();
-  else throw Error('Expected load or recovery');
+  else throw Error('Expected lab, inspect, load or recovery');
   await settled();
   console.log('All publications and receipts accounted for');
 } catch (error) {

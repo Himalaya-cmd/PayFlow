@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { Lab, type LabData } from './Lab';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, explain } from './api';
@@ -22,6 +23,7 @@ type Investigation = {
 };
 type Dead = { target: string | null; reason: string; action: string; failed_at: string };
 type Report = {
+  lab?: LabData | null;
   health: {
     missing: string;
     backlog: string;
@@ -78,6 +80,7 @@ export function Operator() {
           Refresh now
         </button>
       </div>
+      {data.lab !== undefined && <Lab data={data.lab} />}
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {Object.entries({
           'Outbox backlog': data.health.backlog,

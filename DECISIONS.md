@@ -518,3 +518,14 @@ an exhausted receipt from authoritative rows or requeue an existing failed
 merchant delivery. Success and audit commit together. Reconciliation stores
 a count, up to 100 discrepancy samples and per-currency aggregates from one
 statement snapshot. Alerts run in Prometheus, with no external notification.
+
+
+## M10 · Payment Reliability Lab
+
+Keep service control outside Express. The fixed driver verifies the local Docker
+endpoint, marked database and API, and the installation's fixture identities.
+A read-only mount exposes a validated report only on the marked operator
+dashboard. Docker credentials never enter the application container.
+The capacity experiment and its trade-offs are in ops/RELIABILITY.md.
+Completed wallet decisions read their immutable debit without waiting
+for new wallet locks. The pending path still serializes on both wallets.
