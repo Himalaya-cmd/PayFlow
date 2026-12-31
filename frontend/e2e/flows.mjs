@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { URL } from 'node:url';
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const open = (page, name) => page.getByRole('link', { name, exact: true }).first().click();
@@ -170,12 +171,29 @@ export async function exercise({ browser, base, password, db }) {
   await expect(page.locator('svg title').filter({ hasText: 'Checkout QR code' })).toHaveCount(1);
   await button(mobile, 'Sign out').click();
   await visible(mobile, 'Welcome back');
-  await mobile.goto(await link.getAttribute('href'));
+  const checkoutUrl = await link.getAttribute('href');
+  await mobile.goto(checkoutUrl);
+  await visible(mobile, 'Welcome back');
   await open(mobile, 'Create account');
+  await visible(mobile, 'Create your wallet');
   await open(mobile, 'Sign in');
+  // Registration has the same email and password labels. Wait for the new
+  // form before filling either field, even on a very fast browser.
+  await visible(mobile, 'Welcome back');
+  await expect(mobile).toHaveURL(checkoutUrl);
   await fill(mobile, 'Email address', email);
   await fill(mobile, 'Password', changed);
+  const authenticated = mobile.waitForResponse(
+    r => r.url().endsWith('/api/v1/auth/login') && r.request().method() === 'POST'
+  );
+  const preview = mobile.waitForResponse(
+    r =>
+      r.url().endsWith('/api/v1/gateway' + new URL(checkoutUrl).pathname) &&
+      r.request().method() === 'GET'
+  );
   await button(mobile, 'Sign in').click();
+  expect((await authenticated).status()).toBe(200);
+  expect((await preview).status()).toBe(200);
   await visible(mobile, 'Mango Press');
   await fits(mobile);
   await mobile.screenshot({ path: 'test-results/checkout.png', fullPage: true });

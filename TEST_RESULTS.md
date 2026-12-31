@@ -454,3 +454,14 @@ the sign-in detour and reconciled four pairs, four receipts and
 1,000,050,000 paise with zero issues. Parsed OpenAPI with 30 distinct
 operation IDs and 228 internal references, all resolved. Only V016, V017
 and V018 were added relative to 56e4a183.
+
+
+## Hosted checkout sign-in regression
+
+GitHub run 53002880653 still timed out looking for the merchant after
+the registration detour. The logs did not isolate which intermediate step
+failed. Changed the sign-in link to target the validated checkout URL and
+synchronized Playwright with each mounted form. Frontend lint and real
+Chrome passed with HTTP 200 for both login and checkout preview, QR
+rendering, sale, return, lost top-up response, retry, reconciliation and
+conservation. All four transfers produced paired postings and notifications.

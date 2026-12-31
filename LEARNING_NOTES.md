@@ -1215,3 +1215,12 @@ clean exit codes in src/cli/reconcile.ts. A failed query provides no
 evidence that the ledger reconciled. For client routing see
 frontend/src/model.ts, checkoutDestination, frontend/src/main.tsx and
 frontend/tests/operations.test.tsx.
+
+
+## Hosted checkout sign-in regression
+
+The authenticated router handles registration completion, but the link
+back to sign-in can itself point to the validated checkout path. See
+frontend/src/Auth.tsx. In frontend/e2e/flows.mjs the registration and
+login forms share labels. Wait for each heading before filling credentials
+and check the browser URL, login response and checkout GET separately.

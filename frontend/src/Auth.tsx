@@ -97,7 +97,11 @@ export function Auth({ message }: { message?: string }) {
           </form>
           <p className="text-center sub mt-7">
             {create ? 'Already have an account?' : 'New to PayFlow?'}{' '}
-            <Link className="textBtn" to={create ? '/login' : '/register'} state={{ checkout }}>
+            <Link
+              className="textBtn"
+              to={create ? (checkout ?? '/login') : '/register'}
+              state={{ checkout }}
+            >
               {create ? 'Sign in' : 'Create account'}
             </Link>
           </p>
