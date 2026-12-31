@@ -84,6 +84,22 @@ it('requires exact signed bytes, fresh time, matching amount and participant acc
   await hook(sign({ ...event, outcome: 'failure' })).expect(409);
   await expect(query('DELETE FROM funding_events')).rejects.toMatchObject({ code: '23514' });
 });
+it('rejects the same provider event across racing intents without retaining a second posting', async () => {
+  const owners = [await funded(0), await funded(0)];
+  const intents = await Promise.all(owners.map(a => top(a, 'timeout').expect(201)));
+  const eventId = randomUUID();
+  const deliveries = intents.map(({ body }) =>
+    sign({ eventId, intentId: body.id, amountPaise: 100, outcome: 'success' })
+  );
+  const responses = await Promise.all(deliveries.map(hook));
+  expect(responses.map(r => r.status).sort()).toEqual([200, 409]);
+  const balances = await query(
+    'SELECT balance FROM wallets WHERE id=ANY($1::uuid[]) ORDER BY balance',
+    [owners.map(a => a.id)]
+  );
+  expect(balances.rows).toEqual([{ balance: '0' }, { balance: '100' }]);
+  expect((await query('SELECT FROM funding_events WHERE event_id=$1', [eventId])).rowCount).toBe(1);
+});
 it('serializes partial returns, refuses over-refunds, changed retries, chains and foreign access', async () => {
   const a = await funded(100),
     b = await funded(100),

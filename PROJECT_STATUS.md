@@ -258,3 +258,10 @@ Read README.md for local installation, fictional account setup, the hosted
 checkout demonstration and the reliability walkthrough. API.md covers
 retries and sample requests. Frontend browser tests use a new database,
 Kafka topic, operator role and browser profiles per run.
+
+
+## Release engineering audit
+
+Audit changes require reapplying ops/grants.sql. No further migration.
+See AUDIT.md and the runbook for one-shot checks and residual risks.
+The verified application remains a private simulator.

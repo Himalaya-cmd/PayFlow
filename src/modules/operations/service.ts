@@ -81,8 +81,9 @@ export async function receive(event: Event) {
             true
           )
         : null;
-    await client.query(
-      `INSERT INTO funding_events(event_id,intent_id,outcome,transaction_id) VALUES($1,$2,$3,$4)`,
+    const saved = await client.query(
+      `INSERT INTO funding_events(event_id,intent_id,outcome,transaction_id) VALUES($1,$2,$3,$4)
+       ON CONFLICT(event_id) DO NOTHING`,
       [
         event.eventId,
         event.intentId,
@@ -90,6 +91,9 @@ export async function receive(event: Event) {
         result instanceof AppError ? null : result?.transactionId,
       ]
     );
+    // A different intent can race this one for the global event ID.
+    // Abort the entire posting if it won after our initial lookup.
+    if (!saved.rowCount) throw new ConflictError('Conflicting provider event');
     return { duplicate: false };
   });
 }

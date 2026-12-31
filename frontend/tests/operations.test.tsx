@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CommandButton, Refund } from '../src/Commands';
 import { api } from '../src/api';
+import { checkoutDestination } from '../src/model';
 vi.mock('../src/api', async load => {
   const actual = await load<typeof import('../src/api')>();
   return {
@@ -23,6 +24,14 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   vi.clearAllMocks();
+});
+it('preserves only local checkout UUIDs through authentication', () => {
+  const path = '/checkout/' + crypto.randomUUID();
+  expect(checkoutDestination(path, null)).toBe(path);
+  expect(checkoutDestination('/register', { checkout: path })).toBe(path);
+  for (const checkout of ['//other.test', '/operator', path + '?paid=1', path + '/../x', 1]) {
+    expect(checkoutDestination('/login', { checkout })).toBeUndefined();
+  }
 });
 function form(amountPaise: number) {
   return render(

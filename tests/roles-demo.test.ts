@@ -29,6 +29,8 @@ it('allows ordinary runtime DML while denying destructive schema and financial o
   try {
     await client.query('BEGIN');
     await client.query(await ddl('create-roles'));
+    // Simulate a V017 installation before reapplying the current runtime grants.
+    await client.query('GRANT SELECT, INSERT ON merchants TO api_' + suffix);
     await client.query(await ddl('grants'));
     await client.query('SET LOCAL ROLE migrator_' + suffix);
     await client.query('CREATE TABLE migration_probe(id INT)');
@@ -42,6 +44,13 @@ it('allows ordinary runtime DML while denying destructive schema and financial o
     await openSession(client, user.id, 0);
     await client.query('SELECT id FROM wallets FOR UPDATE');
     await client.query('SELECT rule FROM fraud_decisions');
+    await client.query(
+      "INSERT INTO merchants(owner_id,wallet_id,name) SELECT $1,id,'Books' FROM wallets WHERE user_id=$1 RETURNING id,name",
+      [user.id]
+    );
+    await client.query('SELECT FROM merchants WHERE wallet_id=$1', [a.id]);
+    await denied('SELECT signing_key FROM merchants');
+    await denied("INSERT INTO merchants(signing_key) VALUES('forbidden')");
     await client.query('SELECT event_id,aggregate_id,amount_paise FROM payment_outbox');
     for (const sql of [
       'TRUNCATE ledger_entries',
@@ -69,6 +78,7 @@ it('allows ordinary runtime DML while denying destructive schema and financial o
     ])
       await denied(sql);
     await client.query('SET LOCAL ROLE worker_' + suffix);
+    await client.query('SELECT id,signing_key FROM merchants LIMIT 0');
     await client.query('UPDATE payment_outbox SET attempts=attempts+1,lease_id=gen_random_uuid()');
     await client.query(`INSERT INTO notifications(event_id,user_id) SELECT o.event_id,w.user_id FROM payment_outbox o
       JOIN payment_requests p ON p.transaction_id=o.aggregate_id JOIN wallets w ON w.id=p.destination_wallet_id`);

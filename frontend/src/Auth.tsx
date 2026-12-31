@@ -4,17 +4,13 @@ import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { ArrowRight, Mail, UserRound, ShieldCheck } from 'lucide-react';
 import { signIn, explain } from './api';
-import { password } from './model';
+import { checkoutDestination, password } from './model';
 import { Logo, Password, Alert } from './shared';
 import { Landscape } from './Landscape';
 
 export function Auth({ message }: { message?: string }) {
   const { pathname, state } = useLocation();
-  const candidate: unknown = state?.checkout ?? pathname;
-  const checkout =
-    typeof candidate === 'string' && /^\/checkout\/[a-f0-9-]{36}$/i.test(candidate)
-      ? candidate
-      : undefined;
+  const checkout = checkoutDestination(pathname, state);
   const create = pathname === '/register';
   const navigate = useNavigate();
   const schema = z.object({
@@ -33,7 +29,9 @@ export function Auth({ message }: { message?: string }) {
   const submit = handleSubmit(async data => {
     try {
       await signIn(create ? 'register' : 'login', data);
-      navigate(checkout ?? '/', { replace: true });
+      // Checkout stays on its route or resumes via the authenticated router.
+      // The session store can unmount this form before signIn resolves.
+      if (!checkout) navigate('/', { replace: true });
     } catch (error) {
       setError('root', { message: explain(error) });
     }

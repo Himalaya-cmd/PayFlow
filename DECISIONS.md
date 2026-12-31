@@ -538,3 +538,12 @@ Bind it to the signed-in user and API path. Use Web Locks and a completion
 marker across tabs. The server still owns all balances, terms, expiry and
 receipts. Generate QR codes locally only when an open link is visible.
 Keep a plain payment URL available if the optional QR module fails to load.
+
+
+## Release engineering audit
+
+Apply column grants explicitly after revoking the previous table grant.
+Use the unique provider event index as the final arbiter across intents.
+Zero inserted rows abort the outer transaction on a conflict. In the
+browser let the authenticated router restore an allowed checkout path
+after a new session unmounts the sign-in form. See AUDIT.md.

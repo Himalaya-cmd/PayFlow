@@ -259,9 +259,9 @@ docker compose @lab stop
 ~~~
 
 For a longer run set SOAK to 1 before the driver. Each k6 leg then lasts
-five minutes. Sign-in happens before the scenarios. If the total approaches
-the 15 minute token lifetime, authentication errors fail the run. Start with
-fresh tokens on another run. The lab increases throttle and velocity thresholds
+five minutes. Fresh fixture pairs sign in before the two longer legs.
+If those legs approach the 15 minute token lifetime, authentication errors
+fail the run. The lab increases throttle and velocity thresholds
 only for its own API to admit the concurrent burst. The earlier load mode uses
 the fixed PostgreSQL limiter to verify exact boundary decisions independently
 of Redis refill time. Remove the lab override before testing those limits.
@@ -270,3 +270,13 @@ drained. Keep the original volume. A partial report lacks finishedAt.
 Use ops/results/latest.json locally or inspect it in Operations on the
 marked stack. No Docker access is required from the browser. Results are
 generated artifacts and stay out of Git. Never share volumes or secret files.
+
+## Audit follow-up
+
+Reapply ops/grants.sql as schema owner on existing installations. This
+removes whole-table merchant privileges from the API role. Only the
+worker group can read signing keys among the runtime groups. Use
+`npm run worker:reconcile -- --once` for a scripted check with worker
+credentials. Exit 0 means a clean run, 2 means recorded discrepancies,
+and 1 means the check failed. Inspect all nonzero exits. A scheduled
+worker keeps polling after reporting an error.

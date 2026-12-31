@@ -439,3 +439,18 @@ desktop and mobile widths, all four scrape targets and all ten dashboard
 queries. The retained database restore matched 18 migrations and the
 4,000-payment run reported in ops/RELIABILITY.md. M10 GitHub Actions
 run 52999383390 passed. The README includes selected browser captures.
+
+
+## Release engineering audit
+
+GitHub run 53001304162 on a4d4b35 failed the Chromium sign-in detour
+despite a local pass. Moved checkout restoration to the authenticated
+router. A local suite running across a webhook edit observed HTTP 500
+instead of 409 on the losing delivery. The targeted rerun passed 11/11.
+A fresh full run of the completed source passed 120/120 across 22 files
+in 312.58 s against PostgreSQL, Kafka and Redis. Both builds and lints
+passed. Frontend tests passed 16/16. Chrome completed all flows including
+the sign-in detour and reconciled four pairs, four receipts and
+1,000,050,000 paise with zero issues. Parsed OpenAPI with 30 distinct
+operation IDs and 228 internal references, all resolved. Only V016, V017
+and V018 were added relative to 56e4a183.

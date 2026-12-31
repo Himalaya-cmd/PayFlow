@@ -12,6 +12,7 @@ async function run() {
     .default(60)
     .parse(process.env['RECONCILE_SECONDS']);
   const server = monitor('reconcile');
+  const once = process.argv.includes('--once');
   const signal = new AbortController();
   const stop = () => signal.abort();
   process.once('SIGTERM', stop);
@@ -21,13 +22,16 @@ async function run() {
       const count = (await query<{ issues: string }>('SELECT reconcile_now() AS issues')).rows[0]!
         .issues;
       workerState(true, true);
-      if (count !== '0')
+      if (count !== '0') {
+        if (once) process.exitCode = 2;
         logger.error({ issues: count }, 'Reconciliation discrepancies require investigation');
+      }
     } catch {
+      if (once) process.exitCode = 1;
       workerState(false);
       logger.error('Reconciliation failed');
     }
-    if (process.argv.includes('--once')) break;
+    if (once) break;
     await sleep(seconds * 1000, undefined, { signal: signal.signal }).catch(() => undefined);
   } while (!signal.signal.aborted);
   server?.close();

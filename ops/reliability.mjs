@@ -27,6 +27,8 @@ export async function lab({ api, fixture, invoke, sql, settled, poll, compose })
     writeFileSync('results/next.json', JSON.stringify(report, null, 2));
     renameSync('results/next.json', 'results/latest.json');
   };
+  // An interrupted run must not leave a previous success displayed as current.
+  save();
   const snapshot = () =>
     JSON.parse(
       sql(`SELECT json_build_object(
@@ -241,6 +243,12 @@ export async function lab({ api, fixture, invoke, sql, settled, poll, compose })
   );
   // Compare the same independent-pair workload with PostgreSQL fallback
   // and the Redis fast path. All outcomes are independently reconciled.
+  if (process.env.SOAK === '1') {
+    // Keep both five-minute legs within the normal 15-minute access lifetime,
+    // even after slow broker recovery. Fund only through recorded openings.
+    pairs.length = 0;
+    for (let i = 0; i < 4; i++) pairs.push([await fixture(100000), await fixture(0)]);
+  }
   async function benchmark(mode) {
     await settled();
     const actors = pairs.map(([sender, to]) => ({ access: sender.access, destination: to.id }));

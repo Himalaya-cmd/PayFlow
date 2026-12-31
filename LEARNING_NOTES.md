@@ -1199,3 +1199,19 @@ Check the difference between the original payment and the current net in
 frontend/src/Merchant.tsx. The buyer and merchant see different perspectives
 on the same transaction. frontend/src/Lab.tsx renders a report read by
 src/modules/operator/lab.ts. Neither has a path to a shell or Docker.
+
+
+## Release engineering audit
+
+Read src/modules/operations/service.ts, receive, then the racing-intent
+test in tests/operations-money.test.ts. Why does locking one intent
+leave a race across different intents? Trace how a zero insert count
+becomes a rollback in src/shared/database/transaction.ts.
+
+Compare ops/grants.sql with tests/roles-demo.test.ts. Adding a column
+grant cannot narrow an existing table grant on its own. In
+tests/reconcile-worker.test.ts compare the one-shot error, drift and
+clean exit codes in src/cli/reconcile.ts. A failed query provides no
+evidence that the ledger reconciled. For client routing see
+frontend/src/model.ts, checkoutDestination, frontend/src/main.tsx and
+frontend/tests/operations.test.tsx.

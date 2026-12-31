@@ -23,7 +23,10 @@ GRANT SELECT ON treasury TO payflow_api;
 GRANT SELECT, INSERT ON funding_intents, funding_events, payment_returns TO payflow_api;
 -- Row locks need one UPDATE privilege. Immutable triggers still reject edits.
 GRANT UPDATE(scenario) ON funding_intents TO payflow_api;
-GRANT SELECT, INSERT ON merchants, merchant_orders, checkout_attempts TO payflow_api;
+-- Remove the original V017 whole-table grants on existing installations too.
+REVOKE SELECT, INSERT ON merchants FROM payflow_api;
+GRANT SELECT(id,owner_id,wallet_id,name,created_at), INSERT(owner_id,wallet_id,name) ON merchants TO payflow_api;
+GRANT SELECT, INSERT ON merchant_orders, checkout_attempts TO payflow_api;
 GRANT UPDATE(reference) ON merchant_orders TO payflow_api;
 GRANT INSERT ON merchant_deliveries TO payflow_api;
 GRANT SELECT, UPDATE(lease,due_at,attempts,delivered_at,dead_at) ON merchant_deliveries TO payflow_worker;

@@ -33,6 +33,14 @@ export const intentSchema = z
   .strict();
 export type Intent = z.infer<typeof intentSchema>;
 
+export function checkoutDestination(pathname: string, state: unknown) {
+  const candidate =
+    state && typeof state === 'object' && 'checkout' in state ? state.checkout : pathname;
+  if (typeof candidate !== 'string' || !candidate.startsWith('/checkout/')) return;
+  const id = candidate.slice('/checkout/'.length);
+  if (z.uuid().safeParse(id).success) return '/checkout/' + id;
+}
+
 export function paise(text: string) {
   if (!/^\d{1,14}(?:\.\d{1,2})?$/.test(text)) return null;
   const [whole, part = ''] = text.split('.');

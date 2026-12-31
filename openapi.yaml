@@ -9,7 +9,8 @@ info:
     Origin is browser-managed. Preflight OPTIONS returns 204 for approved methods and headers.
     Authentication cookies are HttpOnly and SameSite Strict. Production requires HTTPS.
     A 401 requires a fresh login or one serialized refresh. Never retry a stale refresh cookie.
-    Errors use the Error schema. The server can return 403 for disallowed origins on any route.
+    Errors use the Error schema except saved 422 return decisions, which use ReturnReceipt.
+    The server can return 403 for disallowed origins on any route.
     For payments retain the original key and identical terms after timeouts, 429, 500 or 503.
 servers:
   - url: /
@@ -347,18 +348,27 @@ paths:
       operationId: listFunding
       summary: Latest 50 owned funding intents
       responses:
-        '200': {description: Latest 50 owned funding intents}
+        '200':
+          description: Latest 50 owned funding intents
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FundingList' }
         default: {description: Rejected or unavailable}
     post:
       operationId: createFunding
+      parameters: [{ $ref: '#/components/parameters/BrowserCsrf' }]
       summary: Create or recover a simulated top-up
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [amountPaise, idempotencyKey, scenario], properties: {amountPaise: {type: integer, minimum: 1, maximum: 1000000}, idempotencyKey: {$ref: '#/components/schemas/Id'}, scenario: {enum: [success, failure, timeout, duplicate]}}}
+            schema: {type: object, additionalProperties: false, required: [amountPaise, idempotencyKey, scenario], properties: {amountPaise: {type: integer, minimum: 1, maximum: 1000000}, idempotencyKey: {$ref: '#/components/schemas/Id'}, scenario: {enum: [success, failure, timeout, duplicate]}}}
       responses:
-        '201': {description: Create or recover a simulated top-up}
+        '201':
+          description: Create or recover a simulated top-up
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FundingIntent' }
         default: {description: Rejected or unavailable}
   /api/v1/operations/topups/{id}:
     parameters: [{in: path, name: id, required: true, schema: {type: string, format: uuid}}]
@@ -366,7 +376,11 @@ paths:
       operationId: getFunding
       summary: Read owned status and settlement transaction ID
       responses:
-        '200': {description: Read owned status and settlement transaction ID}
+        '200':
+          description: Read owned status and settlement transaction ID
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FundingIntent' }
         default: {description: Rejected or unavailable}
   /api/v1/operations/payments/{id}/returns:
     parameters: [{in: path, name: id, required: true, schema: {type: string, format: uuid}}]
@@ -374,18 +388,42 @@ paths:
       operationId: listReturns
       summary: Read participant return receipts
       responses:
-        '200': {description: Read participant return receipts}
+        '200':
+          description: Read participant return receipts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnList' }
         default: {description: Rejected or unavailable}
     post:
       operationId: returnPayment
+      parameters: [{ $ref: '#/components/parameters/BrowserCsrf' }]
       summary: Refund a positive amount or reverse the whole untouched payment
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [kind, idempotencyKey], properties: {amountPaise: {$ref: '#/components/schemas/Amount'}, idempotencyKey: {$ref: '#/components/schemas/Id'}, kind: {enum: [refund, reversal]}}}
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind, idempotencyKey]
+              properties:
+                idempotencyKey: { $ref: '#/components/schemas/Id' }
+                amountPaise: { $ref: '#/components/schemas/Amount' }
+                kind: { enum: [refund, reversal] }
+              if: { properties: { kind: { const: refund } } }
+              then: { required: [amountPaise] }
+              else: { not: { required: [amountPaise] } }
       responses:
-        '201': {description: Refund a positive amount or reverse the whole untouched payment}
+        '201':
+          description: Refund a positive amount or reverse the whole untouched payment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnReceipt' }
+        '422':
+          description: Saved refusal with limit or declined
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnReceipt' }
         default: {description: Rejected or unavailable}
   /api/v1/provider/events:
     post:
@@ -399,39 +437,66 @@ paths:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [eventId, intentId, amountPaise, outcome], properties: {eventId: {$ref: '#/components/schemas/Id'}, intentId: {$ref: '#/components/schemas/Id'}, amountPaise: {$ref: '#/components/schemas/Amount'}, outcome: {enum: [success, failure]}}}
+            schema: {type: object, additionalProperties: false, required: [eventId, intentId, amountPaise, outcome], properties: {eventId: {$ref: '#/components/schemas/Id'}, intentId: {$ref: '#/components/schemas/Id'}, amountPaise: {$ref: '#/components/schemas/Amount'}, outcome: {enum: [success, failure]}}}
       responses:
-        '200': {description: Verify simulator delivery and resolve once}
+        '200':
+          description: Verify simulator delivery and resolve once
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventResult' }
         default: {description: Rejected or unavailable}
   /api/v1/gateway/merchant:
     get:
       operationId: merchantDashboard
+      parameters:
+        - { in: query, name: offset, schema: { type: integer, minimum: 0, maximum: 100000, default: 0 } }
       summary: Owned shop and paginated orders plus 30 UTC sale days
       responses:
-        '200': {description: Owned shop and paginated orders plus 30 UTC sale days}
+        '200':
+          description: Owned shop and paginated orders plus 30 UTC sale days
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MerchantDashboard' }
         default: {description: Rejected or unavailable}
     post:
       operationId: onboardMerchant
+      parameters: [{ $ref: '#/components/parameters/BrowserCsrf' }]
       summary: Create a separate INR settlement wallet
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [name], properties: {name: {type: string, maxLength: 80}}}
+            schema: {type: object, additionalProperties: false, required: [name], properties: {name: {type: string, maxLength: 80}}}
       responses:
-        '201': {description: Create a separate INR settlement wallet}
+        '201':
+          description: Create a separate INR settlement wallet
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Business' }
         default: {description: Rejected or unavailable}
   /api/v1/gateway/orders:
     post:
       operationId: createOrder
+      parameters: [{ $ref: '#/components/parameters/BrowserCsrf' }]
       summary: Reserve an order reference and shareable checkout URL
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [reference, amountPaise, expiresIn], properties: {reference: {type: string, maxLength: 64}, amountPaise: {type: integer, minimum: 1, maximum: 1000000}, expiresIn: {type: integer, minimum: 1, maximum: 86400}}}
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reference, amountPaise, expiresIn]
+              properties:
+                reference: { type: string, pattern: '^[A-Za-z0-9_.-]{1,64}$' }
+                amountPaise: { type: integer, minimum: 1, maximum: 1000000 }
+                expiresIn: { type: integer, minimum: 1, maximum: 86400 }
       responses:
-        '201': {description: Reserve an order reference and shareable checkout URL}
+        '201':
+          description: Reserve an order reference and shareable checkout URL
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
         default: {description: Rejected or unavailable}
   /api/v1/gateway/checkout/{id}:
     parameters: [{in: path, name: id, required: true, schema: {type: string, format: uuid}}]
@@ -439,25 +504,38 @@ paths:
       operationId: viewOrder
       summary: Review hosted order terms and participant receipt
       responses:
-        '200': {description: Review hosted order terms and participant receipt}
+        '200':
+          description: Review hosted order terms and participant receipt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
         default: {description: Rejected or unavailable}
     post:
       operationId: confirmOrder
+      parameters: [{ $ref: '#/components/parameters/BrowserCsrf' }]
       summary: Pay server-stored terms once from the authenticated wallet
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [idempotencyKey], properties: {idempotencyKey: {$ref: '#/components/schemas/Id'}}}
+            schema: {type: object, additionalProperties: false, required: [idempotencyKey], properties: {idempotencyKey: {$ref: '#/components/schemas/Id'}}}
       responses:
-        '201': {description: Pay server-stored terms once from the authenticated wallet}
+        '201':
+          description: Pay server-stored terms once from the authenticated wallet
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaidOrder' }
         default: {description: Rejected or unavailable}
   /api/v1/access:
     get:
       operationId: getAccess
       summary: Current merchant and operator entitlements
       responses:
-        '200': {description: Current merchant and operator entitlements}
+        '200':
+          description: Current merchant and operator entitlements
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Entitlements' }
         default: {description: Rejected or unavailable}
   /api/v1/operator:
     get:
@@ -466,17 +544,22 @@ paths:
       parameters:
         - {in: query, name: id, schema: {type: string, format: uuid}, description: Optional transaction ID}
       responses:
-        '200': {description: Restricted payment investigation and delivery health}
+        '200':
+          description: Restricted payment investigation and delivery health
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
         default: {description: Rejected or unavailable}
   /api/v1/operator/replay:
     post:
       operationId: retryDeadLetter
+      parameters: [{ $ref: '#/components/parameters/BrowserCsrf' }]
       summary: Audit and replay an eligible failed delivery
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [target, action], properties: {target: {$ref: '#/components/schemas/Id'}, action: {enum: [merchant_retry, notification_retry]}}}
+            schema: {type: object, additionalProperties: false, required: [target, action], properties: {target: {$ref: '#/components/schemas/Id'}, action: {enum: [merchant_retry, notification_retry]}}}
       responses:
         '204': {description: Audit and replay an eligible failed delivery}
         default: {description: Rejected or unavailable}
@@ -567,6 +650,121 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
   schemas:
+    OptionalId: { type: [string, 'null'], format: uuid }
+    PaiseText: { type: string, pattern: '^[0-9]+$' }
+    FundingList:
+      type: array
+      maxItems: 50
+      items: { $ref: '#/components/schemas/FundingIntent' }
+    FundingIntent:
+      type: object
+      required: [id, amountPaise, scenario, createdAt, resolvedAt, transactionId, status]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        amountPaise: { $ref: '#/components/schemas/Amount' }
+        scenario: { enum: [success, failure, timeout, duplicate] }
+        status: { enum: [pending, completed, failed] }
+        transactionId: { $ref: '#/components/schemas/OptionalId' }
+        createdAt: { $ref: '#/components/schemas/Time' }
+        resolvedAt: { type: [string, 'null'], format: date-time }
+    EventResult:
+      type: object
+      required: [duplicate]
+      properties:
+        duplicate: { type: boolean }
+    ReturnList:
+      type: object
+      required: [id, amount, canReturn, items]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        amount: { $ref: '#/components/schemas/PaiseText' }
+        canReturn: { type: boolean }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ReturnItem' }
+    ReturnItem:
+      type: object
+      required: [transactionId, amountPaise, kind, createdAt]
+      properties:
+        transactionId: { $ref: '#/components/schemas/OptionalId' }
+        amountPaise: { $ref: '#/components/schemas/Amount' }
+        kind: { enum: [refund, reversal] }
+        createdAt: { $ref: '#/components/schemas/Time' }
+    ReturnReceipt:
+      allOf:
+        - { $ref: '#/components/schemas/ReturnItem' }
+        - type: object
+          required: [originalId, status, rejection]
+          properties:
+            originalId: { $ref: '#/components/schemas/Id' }
+            status: { enum: [completed, failed] }
+            rejection: { enum: [null, limit, declined] }
+    Business:
+      type: object
+      required: [id, name]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        balance: { $ref: '#/components/schemas/PaiseText' }
+    Order:
+      type: object
+      required: [id, name, reference, amountPaise, createdAt, expiresAt, status, transactionId]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        reference: { type: string }
+        amountPaise: { $ref: '#/components/schemas/Amount' }
+        createdAt: { $ref: '#/components/schemas/Time' }
+        expiresAt: { $ref: '#/components/schemas/Time' }
+        status: { enum: [open, expired, paid] }
+        transactionId: { $ref: '#/components/schemas/OptionalId' }
+        paidAt: { type: [string, 'null'], format: date-time }
+        returnedPaise: { $ref: '#/components/schemas/Paise' }
+        url: { type: string, format: uri }
+    PaidOrder:
+      type: object
+      required: [transactionId, status]
+      properties:
+        transactionId: { $ref: '#/components/schemas/Id' }
+        status: { const: paid }
+    MerchantDashboard:
+      type: object
+      required: [shop, orders, daily]
+      properties:
+        shop: { $ref: '#/components/schemas/Business' }
+        orders:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/Order' }
+        daily:
+          type: array
+          maxItems: 30
+          items:
+            type: object
+            required: [day, sales, grossPaise, netPaise]
+            properties:
+              day: { type: string, format: date }
+              sales: { type: integer }
+              grossPaise: { $ref: '#/components/schemas/PaiseText' }
+              netPaise: { $ref: '#/components/schemas/PaiseText' }
+    Entitlements:
+      type: object
+      required: [operator, merchant, canReplay]
+      properties:
+        operator: { type: boolean }
+        merchant: { type: boolean }
+        canReplay: { type: boolean }
+    Report:
+      type: object
+      required: [canReplay, health, payments, runs, dead, audit]
+      properties:
+        canReplay: { type: boolean }
+        health: { type: object, required: [backlog, missing, last_notification, merchant_pending] }
+        payments: { type: array, maxItems: 50, items: { type: object } }
+        runs: { type: array, maxItems: 10, items: { type: object } }
+        dead: { type: array, maxItems: 50, items: { type: object } }
+        audit: { type: array, maxItems: 25, items: { type: object } }
+        lab: { type: [object, 'null'], description: Present only on the marked disposable stack }
     Id: { type: string, format: uuid }
     Time: { type: string, format: date-time }
     Paise: { type: integer, minimum: 0, maximum: 9007199254740991 }

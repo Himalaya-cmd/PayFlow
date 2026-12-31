@@ -280,4 +280,4 @@ queries and a database restore. The badge follows the current main branch.
 
 Read the [API walkthrough](API.md), [OpenAPI contract](openapi.yaml), [architecture](ARCHITECTURE.md),
 [decisions](DECISIONS.md), [study guide](LEARNING_NOTES.md) and
-[operational runbook](ops/RUNBOOK.md).
+[operational runbook](ops/RUNBOOK.md) and [release review](AUDIT.md).

@@ -22,6 +22,7 @@ import { Profile } from './Profile';
 import { Merchant, Checkout } from './Merchant';
 import { Operator } from './Operator';
 import { Funding } from './Funding';
+import { checkoutDestination } from './model';
 import './workspaces.css';
 
 const links = [
@@ -33,7 +34,7 @@ const links = [
 ] as const;
 function App() {
   const auth = useSyncExternalStore(subscribe, snapshot);
-  const { pathname } = useLocation();
+  const { pathname, state } = useLocation();
   const [failure, setFailure] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -122,7 +123,10 @@ function App() {
           <Route path="/funding" element={<Funding />} />
           <Route path="/operator" element={<Operator />} />
           <Route path="/checkout/:id" element={<Checkout user={user} />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route
+            path="*"
+            element={<Navigate to={checkoutDestination(pathname, state) ?? '/'} replace />}
+          />
         </Routes>
         <footer>PayFlow simulator · No real money</footer>
       </main>

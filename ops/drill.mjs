@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { lab } from './reliability.mjs';
+import { hashSync } from 'bcryptjs';
 
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 const project = 'payflow-m6-drill';
@@ -100,7 +101,7 @@ async function fixture(paise) {
   const email = randomUUID() + '@example.test';
   const password = randomBytes(20).toString('hex');
   const id =
-    sql(`WITH fixture AS (INSERT INTO users(email,full_name,password_hash) VALUES ('${email}','Drill',crypt('${password}',gen_salt('bf',8))) RETURNING id)
+    sql(`WITH fixture AS (INSERT INTO users(email,full_name,password_hash) VALUES ('${email}','Drill','${hashSync(password, 8)}') RETURNING id)
  INSERT INTO wallets(user_id,balance) SELECT id,${paise} FROM fixture RETURNING id`);
   const login = await api('auth/login', { email, password });
   assert.equal(login.status, 200);
