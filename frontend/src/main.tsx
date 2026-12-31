@@ -21,6 +21,8 @@ import { Send } from './Send';
 import { Profile } from './Profile';
 import { Merchant, Checkout } from './Merchant';
 import { Operator } from './Operator';
+import { Funding } from './Funding';
+import './workspaces.css';
 
 const links = [
   ['/', 'Overview', LayoutDashboard],
@@ -35,12 +37,19 @@ function App() {
   const [failure, setFailure] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
+    const workspace = {
+      '/funding': 'Add money',
+      '/merchant': 'Merchant workspace',
+      '/operator': 'Operations',
+    }[pathname];
     document.title =
       (auth.status === 'guest'
         ? pathname === '/register'
           ? 'Create account'
           : 'Sign in'
-        : (links.find(([p]) => p === pathname)?.[1] ?? 'Transaction')) + ' · PayFlow';
+        : (workspace ??
+          links.find(([p]) => p === pathname)?.[1] ??
+          (pathname.startsWith('/checkout/') ? 'Checkout' : 'Transaction'))) + ' · PayFlow';
     window.scrollTo(0, 0);
     document.querySelector<HTMLElement>('#content')?.focus({ preventScroll: true });
   }, [pathname, auth.status]);
@@ -110,6 +119,7 @@ function App() {
           <Route path="/notifications" element={<Notifications />} />
           <Route path="/profile" element={<Profile user={user} />} />
           <Route path="/merchant" element={<Merchant />} />
+          <Route path="/funding" element={<Funding />} />
           <Route path="/operator" element={<Operator />} />
           <Route path="/checkout/:id" element={<Checkout user={user} />} />
           <Route path="*" element={<Navigate to="/" replace />} />

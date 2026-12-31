@@ -1,4 +1,18 @@
-# PayFlow · M6 production readiness
+# PayFlow · M7–M10 and the React workspaces
+
+Current schema V018. Start PostgreSQL, Redis and Kafka before integration
+tests. For a new installation follow [the quickstart](README.md#try-it-locally).
+For an upgrade, take a backup and follow [the runbook](ops/RUNBOOK.md)
+including role changes. GitHub Actions passed the M10 commit 8177813
+in [run 52999383390](https://github.com/Himalaya-cmd/PayFlow/actions/runs/52999383390).
+Check the README badge for subsequent revisions.
+
+The marked lab completed all nine scenarios twice. Its restored database
+had 4,000 transfers, 8,000 ledger entries and zero discrepancies.
+The [measurements](ops/RELIABILITY.md) describe the worker restart and
+short local benchmarks. No public deployment has been made.
+
+## Historical M6 production readiness checkpoint
 
 The modular monolith now has durable sessions, rotating cookie credentials,
 request throttling and auditable transfer policy checks. PostgreSQL remains
@@ -236,3 +250,11 @@ Use ops/RUNBOOK.md and the fixed disposable project for local drills.
 The lab measures actual HTTPS submissions and separate k6 traffic.
 Only a validated mounted report is available to operators on the marked
 installation. No drill command is available to a browser.
+
+
+## React workspaces and portfolio
+
+Read README.md for local installation, fictional account setup, the hosted
+checkout demonstration and the reliability walkthrough. API.md covers
+retries and sample requests. Frontend browser tests use a new database,
+Kafka topic, operator role and browser profiles per run.

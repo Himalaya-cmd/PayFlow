@@ -138,7 +138,7 @@ try {
         (await db.query('SELECT count(*)::int AS count FROM notifications')).rows[0].count,
       { timeout: 20000 }
     )
-    .toBe(3);
+    .toBe(4);
   const result = (
     await db.query(`SELECT (SELECT count(*)::int FROM reconciliation_issues) AS issues,
  (SELECT count(*)::int FROM transactions) AS payments,(SELECT count(*)::int FROM ledger_entries) AS entries,
@@ -147,13 +147,13 @@ try {
   ).rows[0];
   expect(result).toEqual({
     issues: 0,
-    payments: 3,
-    entries: 6,
+    payments: 4,
+    entries: 8,
     total: '1000050000', // V016 treasury plus the sender opening
-    notifications: 3,
+    notifications: 4,
     dead: 0,
   });
-  console.log('PASS post-browser reconciliation, three pairs and receipts, conserved openings');
+  console.log('PASS post-browser reconciliation, four pairs and receipts, conserved openings');
 } finally {
   stop.abort();
   await Promise.allSettled([browser?.close(), ...tasks]);

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { z } from 'zod';
 import { api, cache, Problem, explain, snapshot } from './api';
 import { Alert } from './shared';
 import { paise, inr } from './model';
@@ -7,6 +8,12 @@ type Terms = { amountPaise?: number; kind?: string; scenario?: string };
 type Receipt = { transactionId: string | null; status: string };
 type Command = Terms & { idempotencyKey: string };
 
+const stored = z.strictObject({
+  idempotencyKey: z.uuid(),
+  amountPaise: z.int().positive().optional(),
+  kind: z.enum(['refund', 'reversal']).optional(),
+  scenario: z.enum(['success', 'failure', 'timeout', 'duplicate']).optional(),
+});
 // Hold the lock through confirmation so an old tab cannot submit a second key.
 export function CommandButton({
   path,
@@ -21,7 +28,16 @@ export function CommandButton({
 }) {
   const auth = snapshot();
   const storage = 'payflow.command.' + (auth.status === 'ready' ? auth.user.id : 'guest') + path;
-  const read = () => JSON.parse(localStorage.getItem(storage) ?? 'null') as Command | null;
+  const read = (): Command | null => {
+    const value = localStorage.getItem(storage);
+    if (!value) return null;
+    try {
+      return stored.parse(JSON.parse(value));
+    } catch {
+      return null;
+    }
+  };
+  const [version, remember] = useState(() => localStorage.getItem(storage + '.last'));
   const [pending, setPending] = useState(read);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -37,6 +53,16 @@ export function CommandButton({
           return;
         }
         const existing = read();
+        if (!existing && localStorage.getItem(storage)) {
+          setMessage(
+            'Cannot verify the interrupted request. Review your payment history before clearing browser data.'
+          );
+          return;
+        }
+        if (localStorage.getItem(storage + '.last') !== version) {
+          setMessage('Another tab completed a request. Refresh and check activity.');
+          return;
+        }
         if (existing?.idempotencyKey !== pending?.idempotencyKey) {
           setPending(existing);
           setMessage('Request changed in another tab. Check activity before continuing.');
@@ -60,6 +86,8 @@ export function CommandButton({
           throw error;
         }
         localStorage.removeItem(storage);
+        localStorage.setItem(storage + '.last', body.idempotencyKey);
+        remember(body.idempotencyKey);
         setPending(null);
         setReceipt(result);
         onSuccess?.(result);
@@ -81,7 +109,7 @@ export function CommandButton({
       )}
       <Alert text={message} />
       {receipt ? (
-        <div role="status">
+        <div role="status" className="receiptNote">
           <strong className="capitalize">{receipt.status}</strong>{' '}
           {receipt.transactionId && <span className="break-all">{receipt.transactionId}</span>}{' '}
           <button className="textBtn" onClick={() => setReceipt(undefined)}>
@@ -96,7 +124,15 @@ export function CommandButton({
     </div>
   );
 }
-export function Refund({ id, remaining }: { id: string; remaining: number }) {
+export function Refund({
+  id,
+  remaining,
+  reversible,
+}: {
+  id: string;
+  remaining: number;
+  reversible: boolean;
+}) {
   const [value, setValue] = useState('');
   const [reverse, setReverse] = useState(false);
   const amount = paise(value);
@@ -112,7 +148,7 @@ export function Refund({ id, remaining }: { id: string; remaining: number }) {
           onChange={e => setReverse(e.target.value === 'reversal')}
         >
           <option value="refund">Refund</option>
-          <option value="reversal">Reverse full original payment</option>
+          {reversible && <option value="reversal">Reverse full original payment</option>}
         </select>
         {!reverse && (
           <label>

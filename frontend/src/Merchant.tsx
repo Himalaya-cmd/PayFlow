@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { QRCodeSVG } from 'qrcode.react';
 import { Link, useParams } from 'react-router-dom';
 import { api, explain, Problem } from './api';
 import { inr, date, paise, type User } from './model';
@@ -25,24 +24,35 @@ type Dashboard = {
 const base = '/gateway/';
 function PaymentLink({ id }: { id: string }) {
   const url = location.origin + '/checkout/' + id;
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState('Copy payment link');
+  const qr = useQuery({
+    queryKey: ['qr-library'],
+    queryFn: () => import('qrcode.react'),
+    staleTime: Infinity,
+  });
   return (
     <div className="grid justify-items-center gap-3 p-3">
-      <QRCodeSVG value={url} size={150} marginSize={4} title="Checkout QR code" />
+      {qr.data ? (
+        <qr.data.QRCodeSVG value={url} size={150} marginSize={4} title="Checkout QR code" />
+      ) : (
+        <p role="status">{qr.error ? 'QR unavailable. Share the link below.' : 'Preparing QR…'}</p>
+      )}
       <a className="break-all text-sm underline" href={url}>
         {url}
       </a>
       <button
         type="button"
         className="textBtn"
-        onClick={() =>
-          navigator.clipboard.writeText(url).then(
-            () => setCopied(true),
-            () => setCopied(false)
-          )
-        }
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(url);
+            setCopyStatus('Copied');
+          } catch {
+            setCopyStatus('Select and copy the link above');
+          }
+        }}
       >
-        {copied ? 'Copied' : 'Copy payment link'}
+        {copyStatus}
       </button>
     </div>
   );
@@ -90,40 +100,49 @@ export function Merchant() {
   if (result.error && !onboarding) return <Alert text={explain(result.error)} />;
   const maximum = Math.max(1, ...(data?.daily.map(d => Number(d.grossPaise)) ?? []));
   return (
-    <section>
-      <h1>Merchant workspace</h1>
+    <section className="store">
+      <div className="roleTitle">
+        <h1>Merchant workspace</h1>
+        <Link className="textBtn" to="/">
+          Personal wallet
+        </Link>
+      </div>
       <div className="grid md:grid-cols-2 gap-6 mt-6 items-start">
         <div className="grid gap-5">
           {data && (
-            <section className="panel">
-              <h2>{data.shop.name}</h2>
-              <p className="sub">Settlement balance</p>
-              <p className="amount">{inr(Number(data.shop.balance))}</p>
-              {data.daily.length === 0 ? (
-                <p>Paid orders will appear here.</p>
-              ) : (
-                <>
-                  <h3 className="font-bold mt-4">Net revenue by sale date · UTC</h3>
-                  {data.daily.map(d => (
-                    <div key={d.day} className="my-3">
-                      <div className="between">
-                        <span>
-                          {d.day} · {d.sales} sales
-                        </span>
-                        <strong>{inr(Number(d.netPaise))}</strong>
+            <div className="stack">
+              <section className="storeBanner">
+                <h2>{data.shop.name}</h2>
+                <p className="eyebrow">Settlement balance</p>
+                <p className="amount">{inr(Number(data.shop.balance))}</p>
+              </section>
+              <section className="panel">
+                {data.daily.length === 0 ? (
+                  <p>Paid orders will appear here.</p>
+                ) : (
+                  <>
+                    <h3 className="font-bold mt-4">Net revenue by sale date · UTC</h3>
+                    {data.daily.map(d => (
+                      <div key={d.day} className="my-3">
+                        <div className="between">
+                          <span>
+                            {d.day} · {d.sales} {d.sales === 1 ? 'sale' : 'sales'}
+                          </span>
+                          <strong>{inr(Number(d.netPaise))}</strong>
+                        </div>
+                        <div className="bg-slate-100 h-2 rounded-full">
+                          <div
+                            className="bg-teal-600 h-2 rounded-full"
+                            style={{ width: (100 * Number(d.netPaise)) / maximum + '%' }}
+                          />
+                        </div>
+                        <small>Gross {inr(Number(d.grossPaise))}</small>
                       </div>
-                      <div className="bg-slate-100 h-2 rounded-full">
-                        <div
-                          className="bg-teal-600 h-2 rounded-full"
-                          style={{ width: (100 * Number(d.netPaise)) / maximum + '%' }}
-                        />
-                      </div>
-                      <small>Gross {inr(Number(d.grossPaise))}</small>
-                    </div>
-                  ))}
-                </>
-              )}
-            </section>
+                    ))}
+                  </>
+                )}
+              </section>
+            </div>
           )}
           <form
             key={String(onboarding)}
@@ -170,9 +189,9 @@ export function Merchant() {
               {onboarding ? 'Open merchant account' : 'Create payment link'}
             </button>
           </form>
-          {link && (
+          {link && data?.orders.some(o => o.id === link && o.status === 'open') && (
             <div className="panel">
-              <PaymentLink id={link} />
+              <PaymentLink key={link} id={link} />
             </div>
           )}
         </div>
@@ -186,7 +205,7 @@ export function Merchant() {
             </div>
             {!data.orders.length && <p className="sub mt-4">No orders on this page.</p>}
             {data.orders.map(o => (
-              <article className="border-b border-slate-200 py-5 break-all" key={o.id}>
+              <article className="order break-words" key={o.id}>
                 <div className="between">
                   <strong>{o.reference}</strong>
                   <strong>{inr(o.amountPaise)}</strong>
@@ -202,7 +221,11 @@ export function Merchant() {
                     <p className="meta">{o.transactionId}</p>
                     <p>Returned {inr(o.returnedPaise)}</p>
                     {o.amountPaise > o.returnedPaise && (
-                      <Refund id={o.transactionId} remaining={o.amountPaise - o.returnedPaise} />
+                      <Refund
+                        id={o.transactionId}
+                        remaining={o.amountPaise - o.returnedPaise}
+                        reversible={o.returnedPaise === 0}
+                      />
                     )}
                   </>
                 )}
@@ -238,8 +261,8 @@ export function Checkout({ user }: { user: User }) {
   if (!order.data) return <Loading />;
   const o = order.data;
   return (
-    <section className="narrow compact panel grid gap-5 break-all">
-      <p>Hosted checkout · {user.fullName}</p>
+    <section className="checkout panel grid gap-5 break-words">
+      <p className="eyebrow">Hosted checkout · {user.fullName}</p>
       <h1>{o.name}</h1>
       <p>Order {o.reference}</p>
       <div className="amount">{inr(o.amountPaise)}</div>

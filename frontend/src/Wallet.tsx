@@ -1,4 +1,6 @@
 import { OperatorLink } from './Operator';
+import { Timeline } from './Funding';
+import { CirclePlus, Store } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -62,10 +64,6 @@ export function Dashboard({ user }: { user: User }) {
       </div>
       <div className="overview">
         <div className="min-w-0">
-          <Link className="textBtn mb-3" to="/merchant">
-            Merchant workspace
-          </Link>
-          <OperatorLink />
           {wallet.error ? (
             <Trouble query={wallet} />
           ) : wallet.data ? (
@@ -73,6 +71,15 @@ export function Dashboard({ user }: { user: User }) {
           ) : (
             <Loading />
           )}
+          <div className="workspaceLinks">
+            <Link to="/funding">
+              <CirclePlus size={17} /> Add money
+            </Link>
+            <Link to="/merchant">
+              <Store size={17} /> Merchant workspace
+            </Link>
+            <OperatorLink />
+          </div>
         </div>
         <div className="panel quick">
           {wallet.data ? (
@@ -231,6 +238,7 @@ export function Detail() {
                 </>
               )}
             </dl>
+            <Timeline tx={tx} />
           </>
         )}
       </div>

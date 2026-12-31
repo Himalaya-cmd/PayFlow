@@ -314,6 +314,9 @@ a.primary:hover {
   z-index: 10;
   padding: 12px;
 }
+.skip:not(:focus) {
+  clip-path: inset(50%);
+}
 .skip:focus {
   top: 10px;
 }

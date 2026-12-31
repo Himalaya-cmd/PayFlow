@@ -529,3 +529,12 @@ dashboard. Docker credentials never enter the application container.
 The capacity experiment and its trade-offs are in ops/RELIABILITY.md.
 Completed wallet decisions read their immutable debit without waiting
 for new wallet locks. The pending path still serializes on both wallets.
+
+
+## React workspaces and portfolio
+
+Keep the intended operation in browser storage until its outcome is known.
+Bind it to the signed-in user and API path. Use Web Locks and a completion
+marker across tabs. The server still owns all balances, terms, expiry and
+receipts. Generate QR codes locally only when an open link is visible.
+Keep a plain payment URL available if the optional QR module fails to load.

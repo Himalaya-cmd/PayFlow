@@ -1183,3 +1183,19 @@ In tests/concurrency.test.ts find the held wallet lock. Open admitPayment
 in src/modules/transfers/repositories/payment.repository.ts. Which historical
 rows make an early replay safe? Follow the validated results from
 src/modules/operator/lab.ts into frontend/src/Lab.tsx.
+
+
+## React workspaces and portfolio
+
+Trace the browser retry in frontend/src/Commands.tsx, CommandButton.submit,
+then frontend/src/api.ts and src/modules/operations/service.ts, topUp.
+Compare the original amount with the retry body in
+frontend/tests/operations.test.tsx. Why would generating a fresh UUID on
+reload be dangerous even if the server enforced uniqueness?
+
+In frontend/e2e/flows.mjs follow the checkout through sign-in and a partial
+refund. frontend/src/Funding.tsx renders Timeline from the successful returns.
+Check the difference between the original payment and the current net in
+frontend/src/Merchant.tsx. The buyer and merchant see different perspectives
+on the same transaction. frontend/src/Lab.tsx renders a report read by
+src/modules/operator/lab.ts. Neither has a path to a shell or Docker.

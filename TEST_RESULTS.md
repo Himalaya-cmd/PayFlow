@@ -423,3 +423,19 @@ queries passed. Docker images built. 50/50 targeted backend tests passed
 after correcting a webhook fixture that assumed queue order. The receiver
 now acknowledges a specific sale on its second attempt regardless of ties.
 M9 hosted verification passed at 63f46a6.
+
+
+## React workspaces and portfolio
+
+Backend 118/118 across 21 files with PostgreSQL, Kafka and Redis. Frontend
+15/15 across two files. Both builds and linters passed. Playwright in
+Chrome exercised sign-in via a checkout link, merchant onboarding, two
+orders, QR rendering, one sale, partial refund, timeline, signed duplicate
+funding with a lost HTTP response and reload, and a restricted investigation.
+Final browser SQL showed 4 transfers, 8 entries, 4 notifications,
+1,000,050,000 paise, zero dead letters and zero issues. Separate private
+HTTPS inspection matched the operator API to the measured JSON, verified
+desktop and mobile widths, all four scrape targets and all ten dashboard
+queries. The retained database restore matched 18 migrations and the
+4,000-payment run reported in ops/RELIABILITY.md. M10 GitHub Actions
+run 52999383390 passed. The README includes selected browser captures.

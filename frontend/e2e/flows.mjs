@@ -168,7 +168,14 @@ export async function exercise({ browser, base, password, db }) {
   const link = page.locator('a[href*="/checkout/"]').first();
   await expect(link).toBeVisible();
   await expect(page.locator('svg title').filter({ hasText: 'Checkout QR code' })).toHaveCount(1);
+  await button(mobile, 'Sign out').click();
+  await visible(mobile, 'Welcome back');
   await mobile.goto(await link.getAttribute('href'));
+  await open(mobile, 'Create account');
+  await open(mobile, 'Sign in');
+  await fill(mobile, 'Email address', email);
+  await fill(mobile, 'Password', changed);
+  await button(mobile, 'Sign in').click();
   await visible(mobile, 'Mango Press');
   await fits(mobile);
   await mobile.screenshot({ path: 'test-results/checkout.png', fullPage: true });
@@ -181,7 +188,46 @@ export async function exercise({ browser, base, password, db }) {
   await fill(page, 'Refund amount', '1.25');
   await button(page, 'Confirm refund').click();
   await visible(page, 'Returned ₹1.25');
+  await expect(link).toHaveCount(0);
+  await fill(page, 'Order reference', 'MANGO-08');
+  await fill(page, 'Order amount', '125');
+  await button(page, 'Create payment link').click();
+  await expect(link).toBeVisible();
+  await expect(page.locator('svg title').filter({ hasText: 'Checkout QR code' })).toHaveCount(1);
+  await page.evaluate(() => globalThis.scrollTo(0, 0));
   await page.screenshot({ path: 'test-results/merchant.png', fullPage: true });
+  await mobile.reload();
+  await visible(mobile, 'Payment timeline');
+  await visible(mobile, 'Partially returned · ₹1.25');
+  await open(mobile, 'Overview');
+  await open(mobile, 'Add money');
+  await fill(mobile, 'Top-up amount', '150');
+  await mobile.getByText('Deliver twice', { exact: true }).click();
+  await fits(mobile);
+  await mobile.route('**/api/v1/operations/topups', async route => {
+    if (route.request().method() !== 'POST') {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch({ maxRetries: 0 });
+    expect(response.status()).toBe(201);
+    await route.abort('failed');
+  });
+  await button(mobile, 'Simulate ₹150.00 top-up').click();
+  await visible(mobile, 'Retry original request');
+  await mobile.unroute('**/api/v1/operations/topups');
+  await mobile.reload();
+  await button(mobile, 'Retry original request').click();
+  await visible(mobile, 'Available now ₹157.25');
+  await visible(mobile, 'Done');
+  await mobile.evaluate(() => globalThis.scrollTo(0, 0));
+  await fits(mobile);
+  await mobile.screenshot({ path: 'test-results/funding.png', fullPage: true });
+  await open(mobile, 'Overview');
+  await visible(mobile, '₹157.25');
+  await mobile.setViewportSize({ width: 1440, height: 900 });
+  await mobile.screenshot({ path: 'test-results/customer.png', fullPage: true });
+  console.log('PASS timeline and duplicate signed funding across lost confirmation and reload');
   await db.query(
     "INSERT INTO operators(user_id) SELECT id FROM users WHERE email='sender@example.test'"
   );

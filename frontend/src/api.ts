@@ -63,6 +63,17 @@ async function request<T>(
     };
     let message = messages[status] ?? 'PayFlow could not finish this request. Please try again.';
     if (path === '/auth/login' && status === 401) message = 'Incorrect email or password.';
+    if (path.startsWith('/gateway/checkout/') && status === 422)
+      message = 'Check the expiry, wallet balance and safety limits before trying again.';
+    if (path.startsWith('/gateway/checkout/') && status === 403)
+      message = 'Use a separate customer profile to pay this order.';
+    if (path.startsWith('/gateway/orders') && status === 409)
+      message = 'This reference already belongs to another order. Check your order history.';
+    if (path.endsWith('/returns') && status === 422)
+      message =
+        json.rejection === 'limit'
+          ? 'This exceeds the remaining amount. Refresh to check prior returns.'
+          : 'Return declined. Check funds and safety limits.';
     if (path === '/auth/register' && status === 409)
       message = 'Registration unavailable. Try signing in instead.';
     if (path === '/auth/change-password' && status === 401)

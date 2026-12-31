@@ -54,20 +54,20 @@ export function Lab({ data }: { data: LabData | null }) {
             aria-label="Reliability measurements"
             tabIndex={0}
           >
-            <table className="w-full text-sm text-left whitespace-nowrap">
+            <table className="w-full text-[0.8125rem] text-left whitespace-nowrap">
               <thead className="text-teal-200">
                 <tr>
                   {[
                     'Scenario',
-                    'HTTP attempts',
+                    'Requests',
                     'Outcomes',
                     'Postings',
                     'p50 / p95 / p99 ms',
-                    'Queue observed → final',
-                    'Publish retries',
+                    'Queue → final',
+                    'Retries',
                     'Issues',
                   ].map(t => (
-                    <th className="px-3 py-2" key={t}>
+                    <th className="px-2 py-2" key={t}>
                       {t}
                     </th>
                   ))}
@@ -88,7 +88,7 @@ export function Lab({ data }: { data: LabData | null }) {
                       r.publishRetries,
                       r.issues,
                     ].map((v, i) => (
-                      <td key={i} className="px-3 py-3">
+                      <td key={i} className="px-2 py-3">
                         {v}
                       </td>
                     ))}
@@ -122,6 +122,7 @@ export function Lab({ data }: { data: LabData | null }) {
           </div>
           <p className="text-xs mt-5 text-slate-300">
             Local simulation only. Latencies include business denials. Queue samples may miss peaks.
+            Retries count additional publish attempts. Issues come from reconciliation.
           </p>
         </>
       )}

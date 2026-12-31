@@ -253,6 +253,7 @@ $lab = $files + @('-f','ops/reliability.yml')
 New-Item -ItemType Directory -Force ops/results | Out-Null
 docker compose @lab up -d --wait --wait-timeout 300
 node ops/drill.mjs lab
+node ops/drill.mjs inspect
 node ops/verify-monitoring.mjs
 docker compose @lab stop
 ~~~
