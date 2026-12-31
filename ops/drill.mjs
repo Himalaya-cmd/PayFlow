@@ -209,7 +209,7 @@ async function recovery() {
 try {
   assert.equal(sql("SELECT current_database()='payflow' AND current_user='provisioner'"), 't');
   assert.equal(
-    sql("SELECT count(*) FROM users WHERE full_name<>'Drill' OR email NOT LIKE '%@example.test'"),
+    sql("SELECT count(*) FROM users WHERE (full_name<>'Drill' OR email NOT LIKE '%@example.test') AND id NOT IN (SELECT user_id FROM wallets JOIN treasury ON id=wallet_id)"),
     '0',
     'Only rehearsal fixtures allowed'
   );

@@ -200,3 +200,13 @@ See [verification](TEST_RESULTS.md), [decisions](DECISIONS.md) and
 [learning notes](LEARNING_NOTES.md). This status supersedes the historical
 milestone summaries in CLAUDE.md. See [completed tasks](tasks_done.md)
 for a quick index of code locations.
+
+
+## M7 · Funding and compensation
+
+Apply V016 with writers stopped and reapply ops/grants.sql. Funding and
+returns use /api/v1/operations. Use UUID keys. Retry identical terms.
+A timeout awaits a signed simulator event. There is no automatic external
+settlement. POST returns a receipt with status failed on a business decline
+(422 for a return). Never use a new key to resolve an uncertain response.
+See [M7 design](ARCHITECTURE.md). Earlier milestone counts are historical.

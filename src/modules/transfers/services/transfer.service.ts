@@ -1,3 +1,5 @@
+import type { PoolClient } from 'pg';
+import { randomUUID } from 'node:crypto';
 import { allowedByPolicy } from '../repositories/fraud.repository.js';
 import { withTransaction } from '../../../shared/database/index.js';
 import {
@@ -49,74 +51,114 @@ async function processPayment(userId: string, input: TransferInput) {
   const sourceId = await admitPayment(userId, input);
   return withTransaction(async client => {
     await client.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
-    const { source, destination } = await lockTransferWallets(client, userId, input.toWalletId);
-    if (!source || source.id !== sourceId) throw new NotFoundError('Source wallet');
-    const payment = await lockPayment(client, sourceId, input.idempotencyKey);
-    if (payment.state === 'completed') {
-      if (!payment.transaction_id) throw new Error('Missing transaction');
-      const after = await getDebitSnapshot(client, payment.transaction_id, sourceId);
-      return { transactionId: payment.transaction_id, sourceId, balanceAfter: parseBalance(after) };
-    }
-    if (payment.state === 'failed') {
-      if (!payment.failure_code) throw new Error('Missing failure reason');
-      return rejection(
-        payment.failure_code,
-        payment.available === null ? undefined : parseBalance(payment.available)
-      );
-    }
-
-    // Return the decision so the wrapper commits it before Express receives the error.
-    async function reject(failure: FailureCode, available?: number) {
-      await resolvePayment(client, sourceId, input.idempotencyKey, { failure, available });
-      return rejection(failure, available);
-    }
-    if (!(await allowedByPolicy(client, sourceId, input))) return reject('risk');
-    if (!destination) return reject('missing');
-    if (source.id === destination.id) return reject('self');
-    if (source.currency !== destination.currency) return reject('currency');
-    if (source.balance < input.amountPaise) return reject('insufficient', source.balance);
-    if (BigInt(destination.balance) + BigInt(input.amountPaise) > BigInt(Number.MAX_SAFE_INTEGER)) {
-      return reject('overflow');
-    }
-
-    const transaction = await createTransaction(client, {
-      idempotencyKey: input.idempotencyKey,
-      sourceWalletId: source.id,
-      destinationWalletId: destination.id,
-      amount: input.amountPaise,
-      type: 'transfer',
-      description: input.description,
-    });
-
-    const fromWalletAfterDebit = await updateBalance(client, source.id, -input.amountPaise);
-    const fromBalanceAfter = fromWalletAfterDebit.balance;
-
-    // Create debit ledger entry
-    await createLedgerEntry(client, {
-      transactionId: transaction.id,
-      walletId: source.id,
-      entryType: 'debit',
-      amount: input.amountPaise,
-      balanceAfter: fromBalanceAfter,
-    });
-
-    const toWalletAfterCredit = await updateBalance(client, destination.id, input.amountPaise);
-    const toBalanceAfter = toWalletAfterCredit.balance;
-
-    // Create credit ledger entry
-    await createLedgerEntry(client, {
-      transactionId: transaction.id,
-      walletId: destination.id,
-      entryType: 'credit',
-      amount: input.amountPaise,
-      balanceAfter: toBalanceAfter,
-    });
-
-    await updateTransactionStatus(client, transaction.id, 'completed');
-
-    await resolvePayment(client, sourceId, input.idempotencyKey, { transactionId: transaction.id });
-    return { transactionId: transaction.id, sourceId: source.id, balanceAfter: fromBalanceAfter };
+    return settle(client, userId, input, sourceId);
   });
+}
+
+// The calling intent/return owns idempotency and the outer transaction.
+export async function postOperation(
+  client: PoolClient,
+  userId: string,
+  toWalletId: string,
+  amountPaise: number,
+  description: string,
+  treasury = false
+) {
+  return settle(
+    client,
+    userId,
+    { toWalletId, amountPaise, description, idempotencyKey: randomUUID() },
+    undefined,
+    treasury
+  );
+}
+
+async function settle(
+  client: PoolClient,
+  userId: string,
+  input: TransferInput,
+  admitted?: string,
+  treasury = false
+) {
+  const { source, destination } = await lockTransferWallets(client, userId, input.toWalletId);
+  if (!source) throw new NotFoundError('Source wallet');
+  const sourceId = admitted ?? source.id;
+  if (!admitted)
+    await client.query(
+      `INSERT INTO payment_requests(source_wallet_id,idempotency_key,destination_wallet_id,amount,description) VALUES($1,$2,$3,$4,$5)`,
+      [sourceId, input.idempotencyKey, input.toWalletId, input.amountPaise, input.description]
+    );
+  if (source.id !== sourceId) throw new NotFoundError('Source wallet');
+  const payment = await lockPayment(client, sourceId, input.idempotencyKey);
+  if (payment.state === 'completed') {
+    if (!payment.transaction_id) throw new Error('Missing transaction');
+    const after = await getDebitSnapshot(client, payment.transaction_id, sourceId);
+    return { transactionId: payment.transaction_id, sourceId, balanceAfter: parseBalance(after) };
+  }
+  if (payment.state === 'failed') {
+    if (!payment.failure_code) throw new Error('Missing failure reason');
+    return rejection(
+      payment.failure_code,
+      payment.available === null ? undefined : parseBalance(payment.available)
+    );
+  }
+
+  // Return the decision so the wrapper commits it before Express receives the error.
+  async function reject(failure: FailureCode, available?: number) {
+    await resolvePayment(client, sourceId, input.idempotencyKey, { failure, available });
+    return rejection(failure, available);
+  }
+  if (!treasury && !(await allowedByPolicy(client, sourceId, input))) return reject('risk');
+  if (
+    admitted &&
+    (await client.query('SELECT FROM treasury WHERE wallet_id=$1', [input.toWalletId])).rowCount
+  )
+    return reject('missing');
+  if (!destination) return reject('missing');
+  if (source.id === destination.id) return reject('self');
+  if (source.currency !== destination.currency) return reject('currency');
+  if (source.balance < input.amountPaise) return reject('insufficient', source.balance);
+  if (BigInt(destination.balance) + BigInt(input.amountPaise) > BigInt(Number.MAX_SAFE_INTEGER)) {
+    return reject('overflow');
+  }
+
+  const transaction = await createTransaction(client, {
+    idempotencyKey: input.idempotencyKey,
+    sourceWalletId: source.id,
+    destinationWalletId: destination.id,
+    amount: input.amountPaise,
+    type: 'transfer',
+    description: input.description,
+  });
+
+  const fromWalletAfterDebit = await updateBalance(client, source.id, -input.amountPaise);
+  const fromBalanceAfter = fromWalletAfterDebit.balance;
+
+  // Create debit ledger entry
+  await createLedgerEntry(client, {
+    transactionId: transaction.id,
+    walletId: source.id,
+    entryType: 'debit',
+    amount: input.amountPaise,
+    balanceAfter: fromBalanceAfter,
+  });
+
+  const toWalletAfterCredit = await updateBalance(client, destination.id, input.amountPaise);
+  const toBalanceAfter = toWalletAfterCredit.balance;
+
+  // Create credit ledger entry
+  await createLedgerEntry(client, {
+    transactionId: transaction.id,
+    walletId: destination.id,
+    entryType: 'credit',
+    amount: input.amountPaise,
+    balanceAfter: toBalanceAfter,
+  });
+
+  await updateTransactionStatus(client, transaction.id, 'completed');
+
+  await resolvePayment(client, sourceId, input.idempotencyKey, { transactionId: transaction.id });
+  return { transactionId: transaction.id, sourceId: source.id, balanceAfter: fromBalanceAfter };
 }
 
 function isTransientFailure(error: unknown): boolean {

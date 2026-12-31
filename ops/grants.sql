@@ -19,3 +19,7 @@ GRANT SELECT, UPDATE(lease_id,ready_at,attempts,published_at) ON payment_outbox 
 GRANT SELECT(transaction_id,destination_wallet_id,amount) ON payment_requests TO payflow_worker;
 GRANT SELECT(id,user_id) ON wallets TO payflow_worker;
 GRANT SELECT, INSERT ON notifications, notification_dead_letters TO payflow_worker;
+GRANT SELECT ON treasury TO payflow_api;
+GRANT SELECT, INSERT ON funding_intents, funding_events, payment_returns TO payflow_api;
+-- Row locks need one UPDATE privilege. Immutable triggers still reject edits.
+GRANT UPDATE(scenario) ON funding_intents TO payflow_api;

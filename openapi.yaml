@@ -342,6 +342,67 @@ paths:
         '403': { $ref: '#/components/responses/E403' }
         '404': { $ref: '#/components/responses/E404' }
         '500': { $ref: '#/components/responses/E500' }
+  /api/v1/operations/topups:
+    get:
+      operationId: listFunding
+      summary: Latest 50 owned funding intents
+      responses:
+        '200': {description: Latest 50 owned funding intents}
+        default: {description: Rejected or unavailable}
+    post:
+      operationId: createFunding
+      summary: Create or recover a simulated top-up
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [amountPaise, idempotencyKey, scenario], properties: {amountPaise: {type: integer, minimum: 1, maximum: 1000000}, idempotencyKey: {$ref: '#/components/schemas/Id'}, scenario: {enum: [success, failure, timeout, duplicate]}}}
+      responses:
+        '201': {description: Create or recover a simulated top-up}
+        default: {description: Rejected or unavailable}
+  /api/v1/operations/topups/{id}:
+    parameters: [{in: path, name: id, required: true, schema: {type: string, format: uuid}}]
+    get:
+      operationId: getFunding
+      summary: Read owned status and settlement transaction ID
+      responses:
+        '200': {description: Read owned status and settlement transaction ID}
+        default: {description: Rejected or unavailable}
+  /api/v1/operations/payments/{id}/returns:
+    parameters: [{in: path, name: id, required: true, schema: {type: string, format: uuid}}]
+    get:
+      operationId: listReturns
+      summary: Read participant return receipts
+      responses:
+        '200': {description: Read participant return receipts}
+        default: {description: Rejected or unavailable}
+    post:
+      operationId: returnPayment
+      summary: Refund a positive amount or reverse the whole untouched payment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [kind, idempotencyKey], properties: {amountPaise: {$ref: '#/components/schemas/Amount'}, idempotencyKey: {$ref: '#/components/schemas/Id'}, kind: {enum: [refund, reversal]}}}
+      responses:
+        '201': {description: Refund a positive amount or reverse the whole untouched payment}
+        default: {description: Rejected or unavailable}
+  /api/v1/provider/events:
+    post:
+      operationId: providerEvent
+      summary: Verify simulator delivery and resolve once
+      security: []
+      parameters:
+        - {in: header, name: PayFlow-Timestamp, required: true, schema: {type: integer}, description: Unix seconds within 300 seconds}
+        - {in: header, name: PayFlow-Signature, required: true, schema: {type: string}, description: Hex HMAC-SHA256 over timestamp dot raw JSON bytes}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [eventId, intentId, amountPaise, outcome], properties: {eventId: {$ref: '#/components/schemas/Id'}, intentId: {$ref: '#/components/schemas/Id'}, amountPaise: {$ref: '#/components/schemas/Amount'}, outcome: {enum: [success, failure]}}}
+      responses:
+        '200': {description: Verify simulator delivery and resolve once}
+        default: {description: Rejected or unavailable}
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }

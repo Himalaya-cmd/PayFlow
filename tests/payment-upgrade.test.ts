@@ -28,7 +28,12 @@ it('backfills an M2 pair, protects its key and reports unverified historical ope
       [id, a, b]
     );
     await client.query('SET CONSTRAINTS ALL IMMEDIATE');
-    for (const file of sql.slice(8)) await client.query(file);
+    for (const file of sql.slice(8, 15)) await client.query(file);
+    const before = await client.query('SELECT * FROM ledger_entries ORDER BY id');
+    for (const file of sql.slice(15)) await client.query(file);
+    expect((await client.query('SELECT * FROM ledger_entries ORDER BY id')).rows).toEqual(
+      before.rows
+    );
     expect((await client.query('SELECT event_id FROM payment_outbox')).rows).toEqual([]);
     const requests = await client.query(
       'SELECT state,transaction_id,idempotency_key FROM payment_requests'
@@ -38,10 +43,13 @@ it('backfills an M2 pair, protects its key and reports unverified historical ope
     ]);
     const audit = await client.query('SELECT issue FROM reconciliation_issues');
     expect(audit.rows).toEqual([{ issue: 'unknown_opening' }, { issue: 'unknown_opening' }]);
-    expect((await client.query('SELECT balance FROM wallets')).rows).toEqual([
-      { balance: '25' },
-      { balance: '25' },
-    ]);
+    expect(
+      (
+        await client.query(
+          'SELECT balance FROM wallets WHERE id NOT IN (SELECT wallet_id FROM treasury)'
+        )
+      ).rows
+    ).toEqual([{ balance: '25' }, { balance: '25' }]);
     expect((await client.query('SELECT amount FROM ledger_entries')).rows).toEqual([
       { amount: '10' },
       { amount: '10' },

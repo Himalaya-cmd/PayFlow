@@ -461,3 +461,20 @@ outbox. Use PostgreSQL as evidence when an HTTP result is uncertain.
 Only the drill's restore probe and its own temporary dump are removed on
 success. The SQL migrations, payment algorithm and accounting history remain
 authoritative. See [operating boundaries](ops/RUNBOOK.md).
+
+
+## M7 · Funding and compensation
+
+[Architecture](ARCHITECTURE.md) defines issuance. V016 adds one finite non-login
+reserve with 1,000,000,000 paise. The V010 opening makes it independently
+reconcilable. This wallet serializes funding. Customer fraud thresholds still
+apply to returns and ordinary payments. Treasury debits skip customer velocity
+limits. A signed provider success can still fail locally on a depleted reserve.
+
+An immutable intent with no event is pending. One terminal row records either
+failure or the linked completed transfer. Event IDs and intent IDs are unique.
+Use HMAC over timestamp, dot and original bytes with a domain-separated
+simulator key. A retry outside five minutes needs a fresh signature.
+Returns lock the original before either wallet. At READ COMMITTED a fresh
+aggregate after the lock observes earlier returns. V016 repeats the cap and
+direction checks in the trigger. Never bypass this path to correct a receipt.

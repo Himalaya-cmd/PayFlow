@@ -1130,3 +1130,18 @@ A fingerprint detects accidental changes. A privileged actor could replace
 both the archive and a locally stored fingerprint. Protect evidence and
 archive storage separately. Avoid manually changing ledger rows when a
 difference appears. Preserve the snapshot and investigate the discrepancy.
+
+
+## M7 · Funding and compensation
+
+Start in src/modules/operations/routes.ts and trace topUp and receive in
+service.ts. The provider interface in provider.ts describes a contract checked
+by TypeScript. Zod also checks values at runtime. Why does the route use raw
+bytes before express.json? Reformatting JSON changes the signed message.
+
+Open migrations/V016__funding_and_returns.sql beside tests/operations-money.test.ts.
+Start with 100 paise, return 40, then submit ten requests for 30. Only two
+can fit. Follow postOperation into settle in
+src/modules/transfers/services/transfer.service.ts. The outer caller owns
+the transaction. Find the original debit, new credit, new receipt and
+outbox event. Compare with a failed return and its saved decision.

@@ -363,3 +363,16 @@ rows, eight migration records and zero temporary test databases.
 Tests require CREATEDB on the local instance. The final tracked file check found
 no matches for the local database password or signing keys. The committed example
 has empty credential fields.
+
+
+## M7 · 31 December 2026
+
+npm test passed 111/111 across 18 files in 219.49 s with PostgreSQL 16
+and Kafka. tests/operations-money.test.ts covers duplicate submissions,
+late signed delivery, invalid signatures and timestamps, changed terms,
+concurrent partial returns, durable declines, reversals, cross-account
+denials, SQL protection, zero discrepancies and conserved openings.
+tests/payment-upgrade.test.ts compares ordered ledger rows across V015
+and V016. Backend build and lint passed. Frontend build, 12/12 tests and
+existing Chrome flows passed with one pair, one notification, zero issues
+and 1,000,050,000 total paise. New screens are scheduled for the UI phase.

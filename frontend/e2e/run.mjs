@@ -131,7 +131,7 @@ try {
     issues: 0,
     payments: 1,
     entries: 2,
-    total: '50000',
+    total: '1000050000', // V016 treasury plus the sender opening
     notifications: 1,
     dead: 0,
   });

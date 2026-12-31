@@ -1,3 +1,4 @@
+import { operations, webhook } from './modules/operations/routes.js';
 import { browserPolicy } from './shared/middleware/security.js';
 /**
  * PayFlow Express Application
@@ -29,6 +30,11 @@ export function createApp(): Application {
   app.get('/ready', (_req, res) => {
     void healthCheck().then(ok => res.sendStatus(ok ? 200 : 503));
   });
+  app.post(
+    '/api/v1/provider/events',
+    express.raw({ type: 'application/json', inflate: false, limit: '16kb' }),
+    webhook
+  );
   app.use(express.json({ limit: '16kb', inflate: false }));
   app.use(cookieParser());
 
@@ -47,6 +53,8 @@ export function createApp(): Application {
   app.use('/api/v1/wallet', walletRoutes);
   app.use('/api/v1/transfers', transferRoutes);
   app.use('/api/v1/notifications', notificationRoutes);
+
+  app.use('/api/v1/operations', operations);
 
   // 404 handler
   app.use((_req: Request, res: Response) => {
