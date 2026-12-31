@@ -169,7 +169,7 @@ export async function exercise({ browser, base, password, db }) {
   await expect(link).toBeVisible();
   await expect(page.locator('svg title').filter({ hasText: 'Checkout QR code' })).toHaveCount(1);
   await mobile.goto(await link.getAttribute('href'));
-  await visible(mobile,'Mango Press');
+  await visible(mobile, 'Mango Press');
   await fits(mobile);
   await mobile.screenshot({ path: 'test-results/checkout.png', fullPage: true });
   await button(mobile, 'Pay ₹4.25 from wallet').click();
@@ -182,6 +182,16 @@ export async function exercise({ browser, base, password, db }) {
   await button(page, 'Confirm refund').click();
   await visible(page, 'Returned ₹1.25');
   await page.screenshot({ path: 'test-results/merchant.png', fullPage: true });
+  await db.query(
+    "INSERT INTO operators(user_id) SELECT id FROM users WHERE email='sender@example.test'"
+  );
+  await db.query('SELECT reconcile_now()');
+  await page.goto(base + '/operator');
+  await visible(page, 'Payment investigation');
+  await visible(page, 'No outstanding dead letters.');
+  await fits(page);
+  await page.screenshot({ path: 'test-results/operator.png', fullPage: true });
+  console.log('PASS restricted operator report and reconciliation');
   expect(errors).toEqual([]);
   console.log('PASS merchant onboarding, QR link, checkout, receipt, partial refund and net sales');
 }

@@ -22,6 +22,8 @@ try {
 }
 
 vi.stubEnv('NODE_ENV', 'test');
+vi.stubEnv('REDIS_URL',undefined);
+vi.stubEnv('TRUSTED_PROXY_IP',undefined);
 vi.stubEnv('BROWSER_ORIGIN', 'http://localhost:5173');
 for (const name of [
   'REGISTER_LIMIT',

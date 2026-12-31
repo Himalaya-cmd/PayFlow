@@ -219,3 +219,12 @@ delivery queue. Open Merchant workspace from Overview. Pay a shared link
 in a second signed-in profile. Use the original order for a refund.
 See ops/RUNBOOK.md for the optional receiver. No customer-facing webhook
 URL configuration or real settlement is provided.
+
+
+## M9 · Operators and Redis
+
+Start PostgreSQL, Kafka and Redis for the suite. The Redis test uses
+127.0.0.1 port 6384. Set REDIS_URL=redis://127.0.0.1:6384 for local API
+buckets. A missing URL uses PostgreSQL alone. Run npm run worker:reconcile
+with worker privileges after applying V018. See ops/RUNBOOK.md for
+database grants, proxy configuration and operator provisioning.

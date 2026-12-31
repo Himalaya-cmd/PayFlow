@@ -1,3 +1,4 @@
+import { OperatorLink } from './Operator';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -61,7 +62,10 @@ export function Dashboard({ user }: { user: User }) {
       </div>
       <div className="overview">
         <div className="min-w-0">
-          <Link className="textBtn mb-3" to="/merchant">Merchant workspace</Link>
+          <Link className="textBtn mb-3" to="/merchant">
+            Merchant workspace
+          </Link>
+          <OperatorLink />
           {wallet.error ? (
             <Trouble query={wallet} />
           ) : wallet.data ? (

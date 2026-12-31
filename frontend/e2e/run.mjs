@@ -15,6 +15,7 @@ import { exercise } from './flows.mjs';
 const backend = createRequire(resolve('../package.json'));
 backend('dotenv').config({ path: resolve('../.env') });
 const env = process.env;
+delete env.REDIS_URL;
 const admin = new (backend('pg').Client)({
   host: env.DB_HOST ?? 'localhost',
   port: Number(env.DB_PORT ?? 5434),
@@ -24,6 +25,9 @@ const admin = new (backend('pg').Client)({
   connectionTimeoutMillis: 5000,
 });
 const name = 'payflow_test_' + randomUUID().replaceAll('-', '');
+const reviewer = 'payflow_review_' + randomUUID().replaceAll('-', '');
+env.REVIEW_ROLE = reviewer;
+let roleCreated = false;
 const topic = 'payflow-web-' + randomUUID();
 const base = 'http://127.0.0.1:5177';
 const password = randomBytes(24).toString('hex');
@@ -77,6 +81,13 @@ try {
   if ((await db.query('SELECT current_database() AS name')).rows[0].name !== name)
     throw Error('Wrong test database');
   await db.runMigrations();
+  await admin.query('CREATE ROLE ' + reviewer + ' NOLOGIN');
+  roleCreated = true;
+  await db.query('GRANT USAGE ON SCHEMA public TO ' + reviewer);
+  await db.query(
+    'GRANT SELECT ON operators,review_payments,review_health,review_dead,operator_audit,reconciliation_runs TO ' +
+      reviewer
+  );
   await promisify(execFile)(process.execPath, ['dist/cli/demo.js', 'sender', '50000'], {
     cwd: resolve('..'),
     env: { ...env, NODE_ENV: 'development', PAYFLOW_DEMO: 'allow', DEMO_PASSWORD: password },
@@ -121,7 +132,13 @@ try {
         ).rows[0].count
     )
     .toBe(0);
-  await expect.poll(async () => (await db.query('SELECT count(*)::int AS count FROM notifications')).rows[0].count,{timeout:20000}).toBe(3);
+  await expect
+    .poll(
+      async () =>
+        (await db.query('SELECT count(*)::int AS count FROM notifications')).rows[0].count,
+      { timeout: 20000 }
+    )
+    .toBe(3);
   const result = (
     await db.query(`SELECT (SELECT count(*)::int FROM reconciliation_issues) AS issues,
  (SELECT count(*)::int FROM transactions) AS payments,(SELECT count(*)::int FROM ledger_entries) AS entries,
@@ -136,9 +153,7 @@ try {
     notifications: 3,
     dead: 0,
   });
-  console.log(
-    'PASS post-browser reconciliation, three pairs and receipts, conserved openings'
-  );
+  console.log('PASS post-browser reconciliation, three pairs and receipts, conserved openings');
 } finally {
   stop.abort();
   await Promise.allSettled([browser?.close(), ...tasks]);
@@ -153,6 +168,7 @@ try {
     await Promise.all([broker.close(), db.closePool()]);
     try {
       if (created) await admin.query('DROP DATABASE ' + name);
+      if (roleCreated) await admin.query('DROP ROLE ' + reviewer);
     } finally {
       await admin.end();
     }

@@ -495,3 +495,26 @@ or redirects. A trigger queues each sale or return before commit. Worker
 leases permit crash recovery. Delivery is at least once. The receiver must
 deduplicate by event ID. A 2xx confirms delivery only. qrcode.react generates
 an SVG in the browser without sending a URL to a QR service.
+
+
+## M9 · Operators and Redis
+
+PostgreSQL remains the durability boundary. Redis holds two ephemeral data
+sets. A Lua script uses Redis TIME and one atomic update per HMAC-derived
+subject and scope. One token costs 60,000 units. A millisecond earns the
+configured per-minute allowance in units. A rejected attempt leaves partial
+credit available. Keys expire after two minutes idle. Authentication retains
+its PostgreSQL ceiling as well. Redis failure falls back to PostgreSQL fixed
+windows and pauses connection attempts for two seconds. Independent counters
+allow a transition burst on payments. Durable fraud decisions still apply.
+Only queue aggregates can be cached, for three seconds. Permissions, payment
+state, ledger, wallet balances and replay decisions always use PostgreSQL.
+
+V018 separates API grants from a non-inherited review role. SET LOCAL ROLE
+expires with the transaction. Only an administrator can assign operator
+membership. A read-only operator cannot request replay. The replay function
+uses a fixed search path and checks permission again. It can rebuild only
+an exhausted receipt from authoritative rows or requeue an existing failed
+merchant delivery. Success and audit commit together. Reconciliation stores
+a count, up to 100 discrepancy samples and per-currency aggregates from one
+statement snapshot. Alerts run in Prometheus, with no external notification.

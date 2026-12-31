@@ -37,6 +37,14 @@ x-worker: &worker
     setup: {condition: service_completed_successfully}
     migrate: {condition: service_completed_successfully}
 services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server","--save","","--appendonly","no"]
+    networks: [data]
+    restart: unless-stopped
+  reconcile:
+    <<: *worker
+    command: [cli/reconcile]
   postgres:
     image: postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
     restart: unless-stopped
@@ -114,7 +122,8 @@ services:
       PORT: 3000
       METRICS_HOST: 0.0.0.0
       METRICS_PORT: 9464
-      TRUST_EDGE: '1'
+      TRUSTED_PROXY_IP: '172.30.73.10'
+      REDIS_URL: redis://redis:6379
     secrets:
       - source: api
         target: DB_PASSWORD
@@ -143,13 +152,16 @@ services:
     security_opt: ["no-new-privileges:true"]
     secrets: [cert,key]
     ports: ["127.0.0.1:${HTTPS_PORT:-8443}:8443"]
-    networks: [edge,data]
+    networks:
+      edge: {}
+      data: {ipv4_address: 172.30.73.10}
   prometheus:
     image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
     restart: unless-stopped
     networks: [data]
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
       - samples:/prometheus
     healthcheck:
       test: ["CMD","wget","-q","-O","/dev/null","http://127.0.0.1:9090/-/ready"]
@@ -177,6 +189,8 @@ services:
 networks:
   data:
     internal: true
+    ipam:
+      config: [{subnet: 172.30.73.0/24}]
   edge: {}
 volumes:
   db: {}

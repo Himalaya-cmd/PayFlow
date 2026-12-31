@@ -1,3 +1,7 @@
+import { operator, access } from './modules/operator/routes.js';
+import { authenticate } from './modules/auth/middleware/auth.middleware.js';
+import { disconnectRedis } from './shared/redis.js';
+import { z } from 'zod';
 import { gateway } from './modules/merchant/routes.js';
 import { operations, webhook } from './modules/operations/routes.js';
 import { browserPolicy } from './shared/middleware/security.js';
@@ -24,8 +28,12 @@ export function createApp(): Application {
   const app = express();
 
   app.disable('x-powered-by');
-  // Only enable behind the single trusted proxy that replaces X-Forwarded-For.
-  if (process.env['TRUST_EDGE'] === '1') app.set('trust proxy', 1);
+  const proxy = z.ipv4().optional().parse(process.env['TRUSTED_PROXY_IP']);
+  if (proxy)
+    app.set(
+      'trust proxy',
+      (ip: string, hop: number) => hop === 0 && (ip === proxy || ip === '::ffff:' + proxy)
+    );
   app.use(observe);
   app.use(browserPolicy);
   app.get('/ready', (_req, res) => {
@@ -57,6 +65,8 @@ export function createApp(): Application {
 
   app.use('/api/v1/operations', operations);
   app.use('/api/v1/gateway', gateway);
+  app.get('/api/v1/access', authenticate, access);
+  app.use('/api/v1/operator', operator);
 
   // 404 handler
   app.use((_req: Request, res: Response) => {
@@ -99,6 +109,7 @@ export async function startServer(app: Application): Promise<void> {
         const deadline = setTimeout(() => process.exit(1), 30000);
         deadline.unref();
         exporter?.close();
+        disconnectRedis();
         server.close(() => {
           void closePool().catch(() => {
             process.exitCode = 1;

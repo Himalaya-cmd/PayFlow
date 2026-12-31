@@ -389,3 +389,24 @@ transfers including the existing flow reconciled with six entries, three
 notifications and unchanged total. tests/gateway.test.ts exercised expiry,
 concurrent settlement, owner isolation, real HTTP signatures, backoff
 and dead-letter handling. No external receiver was contacted.
+
+
+## M9 · 31 December 2026
+
+117/117 backend checks in 402.64 s, 12/12 frontend checks and the
+extended Chrome suite passed. Builds and lint passed. The first Redis
+test cleanup retained a pool after resetting modules. Switching endpoints
+without replacing modules fixed cleanup. The isolated database was removed.
+The real V015 drill upgraded to V018 with 104 original transactions,
+208 entries and 17,000 original paise plus the 1,000,000,000 opening.
+The restricted worker reported 1,000,017,000 for both totals and zero issues.
+M8 CI stopped at npm audit. Updating transitive js-yaml 4.3.2 to 4.3.3
+cleared both registry audits. The local images were built before that
+development dependency update.
+
+ops/cache-probe.cjs compared 100 sequential review_health statements with
+100 warm reads on unchanged local data inside the review role. PostgreSQL
+p50/p95/p99 were 3.23/11.14/11.93 ms, Redis 1.98/12.59/18.09 ms. One
+initial miss, 100 hits and no fallbacks. All payloads matched. The median
+improved and 100 SQL summaries were avoided. Tail latency increased.
+This excludes HTTP and does not establish end-to-end capacity.

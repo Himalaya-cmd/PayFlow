@@ -452,6 +452,34 @@ paths:
       responses:
         '201': {description: Pay server-stored terms once from the authenticated wallet}
         default: {description: Rejected or unavailable}
+  /api/v1/access:
+    get:
+      operationId: getAccess
+      summary: Current merchant and operator entitlements
+      responses:
+        '200': {description: Current merchant and operator entitlements}
+        default: {description: Rejected or unavailable}
+  /api/v1/operator:
+    get:
+      operationId: operatorReport
+      summary: Restricted payment investigation and delivery health
+      parameters:
+        - {in: query, name: id, schema: {type: string, format: uuid}, description: Optional transaction ID}
+      responses:
+        '200': {description: Restricted payment investigation and delivery health}
+        default: {description: Rejected or unavailable}
+  /api/v1/operator/replay:
+    post:
+      operationId: retryDeadLetter
+      summary: Audit and replay an eligible failed delivery
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [target, action], properties: {target: {$ref: '#/components/schemas/Id'}, action: {enum: [merchant_retry, notification_retry]}}}
+      responses:
+        '204': {description: Audit and replay an eligible failed delivery}
+        default: {description: Rejected or unavailable}
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }

@@ -18,7 +18,7 @@ it('allows ordinary runtime DML while denying destructive schema and financial o
   const suffix = randomUUID().replaceAll('-', '');
   const ddl = async (file: string) =>
     (await readFile('ops/' + file + '.sql', 'utf8')).replace(
-      /payflow_(api|worker|migrator)/g,
+      /payflow_(api|worker|migrator|review)/g,
       '$1_' + suffix
     );
   async function denied(sql: string) {
@@ -54,6 +54,18 @@ it('allows ordinary runtime DML while denying destructive schema and financial o
       'DELETE FROM fraud_decisions',
       'UPDATE payment_outbox SET published_at=now()',
       'INSERT INTO wallets(user_id,balance) SELECT id,100 FROM users',
+    ])
+      await denied(sql);
+    await denied('INSERT INTO operators(user_id) SELECT id FROM users');
+    await denied('SELECT * FROM review_payments');
+    await client.query('SET LOCAL ROLE review_' + suffix);
+    await client.query('SELECT * FROM review_payments');
+    for (const sql of [
+      'UPDATE wallets SET balance=0',
+      'SELECT * FROM users',
+      'SELECT * FROM merchants',
+      'INSERT INTO operators(user_id) VALUES(gen_random_uuid())',
+      'DELETE FROM operator_audit',
     ])
       await denied(sql);
     await client.query('SET LOCAL ROLE worker_' + suffix);

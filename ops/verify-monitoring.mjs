@@ -23,15 +23,16 @@ const deadline = Date.now() + 120000;
 while (Date.now() < deadline) {
   const targets = await query('up == 1');
   if (
-    targets.length === 3 &&
-    (await query('payflow_worker_ready == 1')).length === 2 &&
+    targets.length === 4 &&
+    (await query('payflow_worker_ready == 1')).length === 3 &&
     (await query('payflow_outbox_pending == 0')).length === 1
   )
     break;
   await delay(3000);
 }
-assert.equal((await query('up == 1')).length, 3);
-assert.equal((await query('payflow_worker_ready == 1')).length, 2);
+assert.equal((await query('up == 1')).length, 4);
+assert.equal((await query('payflow_worker_ready == 1')).length, 3);
+assert.equal((await query('payflow_reconciliation_issues == 0')).length, 1);
 assert.equal((await query('payflow_outbox_pending == 0')).length, 1);
 for (const { targets, title } of dashboard.panels) {
   const series = await query(targets[0].expr);

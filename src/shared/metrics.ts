@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { redisStats } from './redis.js';
 import type { RequestHandler } from 'express';
 import { getPoolStats, query } from './database/pool.js';
 
@@ -62,6 +63,23 @@ export async function exposition(role: string) {
     'payflow_pool_limit 20',
     'payflow_pool_waiting ' + (pool?.waiting ?? 0),
   ];
+  if (role === 'api')
+    lines.push(
+      ...Object.entries(redisStats).map(
+        ([name, value]) => 'payflow_redis_' + name + '_total ' + value
+      )
+    );
+  if (role === 'reconcile') {
+    const run = (
+      await query<{ issues: string; stamp: string }>(
+        'SELECT issues,extract(epoch FROM checked_at) AS stamp FROM reconciliation_runs ORDER BY checked_at DESC LIMIT 1'
+      )
+    ).rows[0];
+    lines.push(
+      'payflow_reconciliation_issues ' + (run?.issues ?? 0),
+      'payflow_reconciliation_last_seconds ' + (run?.stamp ?? 0)
+    );
+  }
   if (role !== 'api') {
     lines.push(
       'payflow_worker_ready ' + Number(connected),
@@ -82,7 +100,7 @@ export async function exposition(role: string) {
 }
 
 // Only enabled by the operator. Never attach the exporter to the Express router.
-export function monitor(role: 'api' | 'outbox' | 'notifications') {
+export function monitor(role: 'api' | 'outbox' | 'notifications' | 'reconcile') {
   const port = Number(process.env['METRICS_PORT']);
   if (!port) return;
   const server = createServer((req, res) => {

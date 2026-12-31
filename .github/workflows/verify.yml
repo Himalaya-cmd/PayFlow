@@ -40,7 +40,7 @@ jobs:
       - run: npm --prefix frontend run lint
       - run: npm --prefix frontend test
       - run: npm --prefix frontend run build
-      - run: docker compose up -d --wait --wait-timeout 180 postgres kafka
+      - run: docker compose up -d --wait --wait-timeout 180 postgres kafka redis
       - run: npm run db:migrate
       - run: npm run db:migrate:status
       - run: npm run events:setup

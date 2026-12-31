@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { tokenWait } from '../redis.js';
 import type { RequestHandler } from 'express';
 import { config } from '../config/index.js';
 import { security } from '../config/security.js';
@@ -73,6 +74,15 @@ export function throttle(scope: keyof typeof security.limits) {
     const key = createHmac('sha256', config.jwt.refreshSecret)
       .update('limit:' + subject)
       .digest();
+    const wait = await tokenWait(scope + ':' + key.toString('hex'), security.limits[scope]);
+    if (wait !== undefined && wait > 0) {
+      res.set('Retry-After', String(wait));
+      throw new RateLimitError('Too many requests', wait);
+    }
+    if (wait === 0 && scope === 'payment') {
+      next();
+      return;
+    }
     const row = (
       await query<{ hits: number; wait: number }>(
         `INSERT INTO request_limits(scope,subject,resets_at,hits)

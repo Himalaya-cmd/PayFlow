@@ -1,0 +1,11 @@
+groups:
+  - name: money
+    rules:
+      - alert: PayFlowLedgerDiscrepancy
+        expr: payflow_reconciliation_issues > 0
+        labels: { severity: critical }
+        annotations: { summary: "Check persisted PayFlow discrepancies immediately" }
+      - alert: PayFlowReconciliationStale
+        expr: time() - payflow_reconciliation_last_seconds > 180 or absent(payflow_reconciliation_last_seconds)
+        for: 1m
+        labels: { severity: critical }

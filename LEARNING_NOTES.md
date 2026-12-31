@@ -1158,3 +1158,16 @@ In src/modules/merchant/delivery.ts find the lease predicate on the final
 UPDATE. Explain why the receiver can still see two HTTP requests.
 frontend/src/Merchant.tsx displays server receipts. The key in
 frontend/src/Commands.tsx survives uncertain responses.
+
+
+## M9 · Operators and Redis
+
+See src/shared/redis.ts for bucket and queueHealth. Trace the wait value into
+src/shared/middleware/security.ts. The shared counter test is tests/redis.test.ts.
+What does losing a bucket change? Compare that with losing a payment request.
+In src/modules/operator/routes.ts follow review through SET LOCAL ROLE.
+Read replay_dead and reconcile_now in migrations/V018__operator_reviews.sql
+and then tests/operator.test.ts. Look for an intentional mismatch surviving
+two reads. src/cli/reconcile.ts records checks on a timer. Trace the issue
+count through src/shared/metrics.ts to ops/alerts.yml and the operator screen
+in frontend/src/Operator.tsx.

@@ -191,3 +191,48 @@ and deduplicate by event id before returning 2xx. No redirect is followed.
 The four-second timeout and 30-second lease allow recovery after crashes.
 After five unsuccessful responses inspect merchant_deliveries.dead_at.
 Retries are spaced at 1, 2, 4 and 8 seconds plus polling and HTTP time.
+
+## M9 access and reconciliation
+
+For existing dedicated pre-M9 deployments run ops/upgrade-review.sql once
+as the cluster administrator before applying grants. Fresh clusters already
+include that group. Confirm public schema CREATE is revoked from PUBLIC.
+Apply V018 and ops/grants.sql as owner. The review role receives only
+reporting views, saved results, audit history, operator membership and the
+narrow replay procedure. In a dedicated local developer cluster the
+administrator can provision the same groups using ops/create-roles.sql
+and ops/grants.sql. Use a distinct deployment database for the Compose
+rehearsal. Do not duplicate cluster roles.
+
+Only a database administrator or owner provisions application operators.
+Verify the individual account UUID independently. In psql set the variable
+operator_id to that UUID, then run the grant below. The default is read-only.
+Grant replay separately after authorization. DELETE the membership to revoke.
+
+~~~sql
+INSERT INTO operators(user_id) VALUES (:'operator_id');
+-- Optional independent grant
+UPDATE operators SET can_replay=true WHERE user_id=:'operator_id';
+~~~
+
+Check the Operations link in Overview. Search by transaction UUID. Review
+fraud counts, publication and receipt timestamps. Requeue only after
+confirming the cause. Unknown or malformed deliveries stay quarantined.
+Merchant retry can duplicate HTTP delivery. Recipients must deduplicate.
+Monitor operator_audit and protect it with the database backup.
+
+The reconciliation service checks every 60 seconds. Monitor both
+payflow_reconciliation_issues and payflow_reconciliation_last_seconds.
+Investigate any nonzero result and pause writers if necessary. Archive the
+report and use reconciliation_issues for all rows. The saved report samples
+100. No repair happens in the worker. Configure a private alert destination
+separately. The Compose configuration evaluates rules locally only.
+
+Redis runs on the internal network. When unavailable the API uses fresh
+PostgreSQL queue counts and request_limits. Observe payflow_redis_fallbacks_total,
+payflow_redis_hits_total and payflow_redis_misses_total. A payment burst can
+straddle independent windows. Losing Redis cannot erase any payment key.
+Do not expose Redis, the exporter or direct API externally. The proxy is
+assigned 172.30.73.10 on 172.30.73.0/24. Choose an unused subnet and update
+both the static address and TRUSTED_PROXY_IP together if this range overlaps.
+With no TRUSTED_PROXY_IP the API ignores forwarded client IPs.

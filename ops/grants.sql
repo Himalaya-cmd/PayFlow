@@ -30,3 +30,8 @@ GRANT SELECT, UPDATE(lease,due_at,attempts,delivered_at,dead_at) ON merchant_del
 GRANT SELECT(id,signing_key) ON merchants TO payflow_worker;
 GRANT SELECT(id,merchant_id,reference) ON merchant_orders TO payflow_worker;
 GRANT SELECT(id,amount) ON transactions TO payflow_worker;
+GRANT SELECT ON operators TO payflow_api, payflow_review;
+GRANT SELECT ON review_health, review_dead, review_payments, operator_audit, reconciliation_runs TO payflow_review;
+GRANT EXECUTE ON FUNCTION replay_dead(uuid,uuid,text) TO payflow_review;
+GRANT EXECUTE ON FUNCTION reconcile_now() TO payflow_worker;
+GRANT SELECT(issues,checked_at) ON reconciliation_runs TO payflow_worker;
