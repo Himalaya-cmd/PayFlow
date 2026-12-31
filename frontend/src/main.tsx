@@ -19,6 +19,7 @@ import { Auth } from './Auth';
 import { Dashboard, HistoryPage, Detail, Notifications } from './Wallet';
 import { Send } from './Send';
 import { Profile } from './Profile';
+import { Merchant, Checkout } from './Merchant';
 
 const links = [
   ['/', 'Overview', LayoutDashboard],
@@ -107,6 +108,8 @@ function App() {
           <Route path="/history/:id" element={<Detail />} />
           <Route path="/notifications" element={<Notifications />} />
           <Route path="/profile" element={<Profile user={user} />} />
+          <Route path="/merchant" element={<Merchant />} />
+          <Route path="/checkout/:id" element={<Checkout user={user} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         <footer>PayFlow simulator · No real money</footer>

@@ -174,3 +174,20 @@ explains database archives and cluster roles. [Compose secrets](https://docs.doc
 describes per-service mounts. Review the [cookie attribute rules](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)
 and [OWASP CSRF guidance](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
 when changing the browser or TLS boundary.
+
+
+## Simulated merchant delivery
+
+Run npm run worker:merchant with worker database credentials and
+MERCHANT_RECEIVER pointing at an operator-controlled private HTTPS
+simulator or an HTTP listener on 127.0.0.1. Never use an external
+provider. Without the worker these events remain queued. Transfer
+notifications use the existing independent Kafka path. The receiver
+needs a securely provisioned copy of its merchant signing_key. The
+browser never receives that key. Protect backups containing these keys.
+Verify PayFlow-Signature as hex HMAC-SHA256 over PayFlow-Timestamp
+(Unix seconds), a dot and the exact request bytes. Reject stale requests
+and deduplicate by event id before returning 2xx. No redirect is followed.
+The four-second timeout and 30-second lease allow recovery after crashes.
+After five unsuccessful responses inspect merchant_deliveries.dead_at.
+Retries are spaced at 1, 2, 4 and 8 seconds plus polling and HTTP time.

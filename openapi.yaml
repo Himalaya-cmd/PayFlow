@@ -403,6 +403,55 @@ paths:
       responses:
         '200': {description: Verify simulator delivery and resolve once}
         default: {description: Rejected or unavailable}
+  /api/v1/gateway/merchant:
+    get:
+      operationId: merchantDashboard
+      summary: Owned shop and paginated orders plus 30 UTC sale days
+      responses:
+        '200': {description: Owned shop and paginated orders plus 30 UTC sale days}
+        default: {description: Rejected or unavailable}
+    post:
+      operationId: onboardMerchant
+      summary: Create a separate INR settlement wallet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [name], properties: {name: {type: string, maxLength: 80}}}
+      responses:
+        '201': {description: Create a separate INR settlement wallet}
+        default: {description: Rejected or unavailable}
+  /api/v1/gateway/orders:
+    post:
+      operationId: createOrder
+      summary: Reserve an order reference and shareable checkout URL
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [reference, amountPaise, expiresIn], properties: {reference: {type: string, maxLength: 64}, amountPaise: {type: integer, minimum: 1, maximum: 1000000}, expiresIn: {type: integer, minimum: 1, maximum: 86400}}}
+      responses:
+        '201': {description: Reserve an order reference and shareable checkout URL}
+        default: {description: Rejected or unavailable}
+  /api/v1/gateway/checkout/{id}:
+    parameters: [{in: path, name: id, required: true, schema: {type: string, format: uuid}}]
+    get:
+      operationId: viewOrder
+      summary: Review hosted order terms and participant receipt
+      responses:
+        '200': {description: Review hosted order terms and participant receipt}
+        default: {description: Rejected or unavailable}
+    post:
+      operationId: confirmOrder
+      summary: Pay server-stored terms once from the authenticated wallet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [idempotencyKey], properties: {idempotencyKey: {$ref: '#/components/schemas/Id'}}}
+      responses:
+        '201': {description: Pay server-stored terms once from the authenticated wallet}
+        default: {description: Rejected or unavailable}
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }

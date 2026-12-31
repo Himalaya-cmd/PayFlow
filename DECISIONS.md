@@ -478,3 +478,20 @@ simulator key. A retry outside five minutes needs a fresh signature.
 Returns lock the original before either wallet. At READ COMMITTED a fresh
 aggregate after the lock observes earlier returns. V016 repeats the cap and
 direction checks in the trigger. Never bypass this path to correct a receipt.
+
+
+## M8 · Merchant checkout
+
+A merchant's non-login account holds receipts apart from the owner's wallet.
+The authenticated owner can open one shop. Unique references per shop
+make order creation replayable. A customer confirms only an order ID and UUID
+key. Amount and destination come from PostgreSQL. The order lock, unique
+settlement index and SQL expiry check prevent two successful charges. The
+expiry check runs again after any wallet contention. Merchant revenue groups
+by original sale date in UTC and subtracts successful returns.
+
+Use a fixed simulated HTTP receiver configured by an operator. No user URLs
+or redirects. A trigger queues each sale or return before commit. Worker
+leases permit crash recovery. Delivery is at least once. The receiver must
+deduplicate by event ID. A 2xx confirms delivery only. qrcode.react generates
+an SVG in the browser without sending a URL to a QR service.

@@ -9,7 +9,8 @@ import { Logo, Password, Alert } from './shared';
 import { Landscape } from './Landscape';
 
 export function Auth({ message }: { message?: string }) {
-  const create = useLocation().pathname === '/register';
+  const { pathname } = useLocation();
+  const create = pathname === '/register';
   const navigate = useNavigate();
   const schema = z.object({
     fullName: create
@@ -27,7 +28,7 @@ export function Auth({ message }: { message?: string }) {
   const submit = handleSubmit(async data => {
     try {
       await signIn(create ? 'register' : 'login', data);
-      navigate('/', { replace: true });
+      navigate(/^\/checkout\/[a-f0-9-]{36}$/i.test(pathname) ? pathname : '/', { replace: true });
     } catch (error) {
       setError('root', { message: explain(error) });
     }

@@ -1,3 +1,4 @@
+import { gateway } from './modules/merchant/routes.js';
 import { operations, webhook } from './modules/operations/routes.js';
 import { browserPolicy } from './shared/middleware/security.js';
 /**
@@ -55,6 +56,7 @@ export function createApp(): Application {
   app.use('/api/v1/notifications', notificationRoutes);
 
   app.use('/api/v1/operations', operations);
+  app.use('/api/v1/gateway', gateway);
 
   // 404 handler
   app.use((_req: Request, res: Response) => {

@@ -111,7 +111,12 @@ async function settle(
   if (!treasury && !(await allowedByPolicy(client, sourceId, input))) return reject('risk');
   if (
     admitted &&
-    (await client.query('SELECT FROM treasury WHERE wallet_id=$1', [input.toWalletId])).rowCount
+    (
+      await client.query(
+        'SELECT FROM treasury WHERE wallet_id=$1 UNION ALL SELECT FROM merchants WHERE wallet_id=$1',
+        [input.toWalletId]
+      )
+    ).rowCount
   )
     return reject('missing');
   if (!destination) return reject('missing');

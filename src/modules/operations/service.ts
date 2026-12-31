@@ -101,9 +101,10 @@ export async function compensate(
 ) {
   return withTransaction(async client => {
     const tx = (
-      await client.query<{ source_wallet_id: string; amount: string }>(
-        `SELECT t.source_wallet_id,t.amount FROM transactions t JOIN wallets w ON w.id=t.destination_wallet_id
- WHERE t.id=$1 AND w.user_id=$2 AND t.type='transfer' AND t.status='completed'
+      await client.query<{ source_wallet_id: string; amount: string; user_id: string }>(
+        `SELECT t.source_wallet_id,t.amount,w.user_id FROM transactions t JOIN wallets w ON w.id=t.destination_wallet_id
+ LEFT JOIN merchants m ON m.wallet_id=w.id
+ WHERE t.id=$1 AND (w.user_id=$2 OR m.owner_id=$2) AND t.type='transfer' AND t.status='completed'
  AND NOT EXISTS(SELECT FROM payment_returns WHERE transaction_id=t.id) FOR NO KEY UPDATE OF t`,
         [original, user]
       )
@@ -137,7 +138,7 @@ export async function compensate(
           ? null
           : await postOperation(
               client,
-              user,
+              tx.user_id,
               tx.source_wallet_id,
               amount,
               input.kind === 'refund' ? 'Payment refund' : 'Payment reversal'
@@ -172,7 +173,9 @@ export async function returnsFor(user: string, id: string) {
     `SELECT t.id,t.amount::text, w.id=t.destination_wallet_id AND NOT EXISTS(SELECT FROM payment_returns WHERE transaction_id=t.id) AS "canReturn",
  coalesce((SELECT json_agg(json_build_object('transactionId',transaction_id,'kind',kind,'amountPaise',amount,'createdAt',created_at) ORDER BY created_at)
  FROM payment_returns WHERE original_id=t.id AND transaction_id IS NOT NULL),'[]') AS items
- FROM transactions t JOIN wallets w ON w.id IN (t.source_wallet_id,t.destination_wallet_id) WHERE w.user_id=$1 AND t.id=$2 AND t.status='completed'`,
+ FROM transactions t JOIN wallets w ON w.id IN (t.source_wallet_id,t.destination_wallet_id)
+ LEFT JOIN merchants m ON m.wallet_id=w.id
+ WHERE (w.user_id=$1 OR m.owner_id=$1) AND t.id=$2 AND t.status='completed'`,
     [user, id]
   );
   if (!result.rowCount) throw new NotFoundError('Payment');

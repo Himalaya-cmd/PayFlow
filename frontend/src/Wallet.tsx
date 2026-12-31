@@ -61,6 +61,7 @@ export function Dashboard({ user }: { user: User }) {
       </div>
       <div className="overview">
         <div className="min-w-0">
+          <Link className="textBtn mb-3" to="/merchant">Merchant workspace</Link>
           {wallet.error ? (
             <Trouble query={wallet} />
           ) : wallet.data ? (

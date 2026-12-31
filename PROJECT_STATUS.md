@@ -210,3 +210,12 @@ A timeout awaits a signed simulator event. There is no automatic external
 settlement. POST returns a receipt with status failed on a business decline
 (422 for a return). Never use a new key to resolve an uncertain response.
 See [M7 design](ARCHITECTURE.md). Earlier milestone counts are historical.
+
+
+## M8 · Merchant checkout
+
+V017 adds merchant orders, separate settlement accounts and a dedicated
+delivery queue. Open Merchant workspace from Overview. Pay a shared link
+in a second signed-in profile. Use the original order for a refund.
+See ops/RUNBOOK.md for the optional receiver. No customer-facing webhook
+URL configuration or real settlement is provided.

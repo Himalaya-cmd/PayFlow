@@ -121,6 +121,7 @@ try {
         ).rows[0].count
     )
     .toBe(0);
+  await expect.poll(async () => (await db.query('SELECT count(*)::int AS count FROM notifications')).rows[0].count,{timeout:20000}).toBe(3);
   const result = (
     await db.query(`SELECT (SELECT count(*)::int FROM reconciliation_issues) AS issues,
  (SELECT count(*)::int FROM transactions) AS payments,(SELECT count(*)::int FROM ledger_entries) AS entries,
@@ -129,14 +130,14 @@ try {
   ).rows[0];
   expect(result).toEqual({
     issues: 0,
-    payments: 1,
-    entries: 2,
+    payments: 3,
+    entries: 6,
     total: '1000050000', // V016 treasury plus the sender opening
-    notifications: 1,
+    notifications: 3,
     dead: 0,
   });
   console.log(
-    'PASS post-browser reconciliation, one debit/credit pair, conserved 50000 fixture paise and one receipt'
+    'PASS post-browser reconciliation, three pairs and receipts, conserved openings'
   );
 } finally {
   stop.abort();

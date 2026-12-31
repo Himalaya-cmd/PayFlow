@@ -376,3 +376,16 @@ tests/payment-upgrade.test.ts compares ordered ledger rows across V015
 and V016. Backend build and lint passed. Frontend build, 12/12 tests and
 existing Chrome flows passed with one pair, one notification, zero issues
 and 1,000,050,000 total paise. New screens are scheduled for the UI phase.
+
+
+## M8 · 31 December 2026
+
+Backend 114/114 in 218.85 s across 19 files. Both builds and lint passed.
+Frontend 12/12 on a separate run in 8.54 s. A simultaneous run with
+Chrome and backend tests exceeded the 5 s login test timeout once. No
+timeout was increased. Chrome created a merchant, rendered a QR code,
+paid 425 paise from another browser profile and returned 125. All three
+transfers including the existing flow reconciled with six entries, three
+notifications and unchanged total. tests/gateway.test.ts exercised expiry,
+concurrent settlement, owner isolation, real HTTP signatures, backoff
+and dead-letter handling. No external receiver was contacted.

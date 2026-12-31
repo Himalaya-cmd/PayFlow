@@ -1145,3 +1145,16 @@ can fit. Follow postOperation into settle in
 src/modules/transfers/services/transfer.service.ts. The outer caller owns
 the transaction. Find the original debit, new credit, new receipt and
 outbox event. Compare with a failed return and its saved decision.
+
+
+## M8 · Merchant checkout
+
+Trace createOrder, confirm and dashboard in src/modules/merchant/service.ts.
+Read migrations/V017__merchant_checkout.sql for single_settlement and
+queue_merchant_event. Race two customers in tests/gateway.test.ts.
+What happens if the second customer saw an open order a second ago?
+Compare that with a retry from the winner using the same UUID.
+In src/modules/merchant/delivery.ts find the lease predicate on the final
+UPDATE. Explain why the receiver can still see two HTTP requests.
+frontend/src/Merchant.tsx displays server receipts. The key in
+frontend/src/Commands.tsx survives uncertain responses.
