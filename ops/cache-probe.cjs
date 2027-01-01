@@ -1,7 +1,7 @@
 // Pipe to node inside the local API container on the marked drill only.
 const fs=require('node:fs')
 const assert=require('node:assert/strict')
-assert.equal(process.env.PAYFLOW_DISPOSABLE,'payflow-m6-drill')
+assert.equal(process.env.PAYFLOW_DISPOSABLE,'payflow-v1-drill')
 process.env.DB_PASSWORD=fs.readFileSync('/run/secrets/DB_PASSWORD','utf8').trim()
 const {withTransaction,closePool}=require('./dist/shared/database/index.js')
 const {queueHealth,disconnectRedis,redisStats}=require('./dist/shared/redis.js')

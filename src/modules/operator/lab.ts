@@ -56,7 +56,7 @@ const report = z.object({
 });
 // Read-only mounted report. There is no Docker client or command endpoint in the API.
 export async function labReport() {
-  if (process.env['PAYFLOW_DISPOSABLE'] !== 'payflow-m6-drill') return;
+  if (process.env['PAYFLOW_DISPOSABLE'] !== 'payflow-v1-drill') return;
   try {
     return report.parse(JSON.parse(await readFile('/lab/latest.json', 'utf8')));
   } catch {

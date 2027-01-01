@@ -10,7 +10,7 @@ import { lab } from './reliability.mjs';
 import { hashSync } from 'bcryptjs';
 
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
-const project = 'payflow-m6-drill';
+const project = 'payflow-v1-drill';
 const compose = [
   'compose',
   '-p',
@@ -170,6 +170,10 @@ async function settled() {
 }
 async function recovery() {
   await settled();
+  const consumer = () =>
+    invoke(['exec', '-T', 'notifications', 'cat', '/proc/1/stat']).split(' ')[21];
+  const started = consumer();
+  assert.ok(started);
   const before = Number(sql('SELECT count(*) FROM transactions'));
   const sender = await fixture(1000);
   const sum = total();
@@ -204,17 +208,14 @@ async function recovery() {
     );
     verify(before + 1, sum);
     console.log('Completion queued during broker outage');
-    stop('outbox');
-    stop('notifications');
   } finally {
     start('kafka');
-    start('notifications');
-    start('outbox');
   }
   await settled();
+  assert.equal(consumer(), started, 'Consumer container restarted');
   assert.equal((await pay()).status, 201);
   verify(before + 1, sum);
-  console.log('Workers restarted and replay reconciled');
+  console.log('Consumer recovered in place and replay reconciled');
 }
 try {
   assert.ok(!process.env.DOCKER_HOST, 'Do not override the Docker endpoint');

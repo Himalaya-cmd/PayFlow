@@ -1,10 +1,27 @@
 # PayFlow operations
 
+## Quick demo and existing installations
+
+The [interactive demo](../README.md#private-demo) uses payflow-v1-demo,
+ops/local and 172.30.75.0/24. Use the same checkout on subsequent starts.
+The separate fault rehearsal uses payflow-v1-drill and 172.30.74.0/24.
+Stop one before starting the other. Keep older drill volumes and keys
+together, outside either new installation. Never reuse a project name for
+an unrelated dataset. Do not run outages against an interactive demo.
+
+The self-signed localhost certificate lasts three days. To renew, stop
+the demo and create a new matching cert and key in a protected temporary
+directory with the OpenSSL arguments from [lab.mjs](lab.mjs). Check the
+SANs and fingerprint locally. Replace only ops/local/secrets/cert and key,
+restore their restricted parent and mount permissions, then start and verify.
+Never bypass TLS verification globally. See the [release plan](RELEASE.md)
+for the required worker role upgrade and service rotation procedures.
+
 ## Rehearse on a private Docker host
 
 Use Node 24, npm, Docker Compose v2.24 or newer, OpenSSL 3 and Chrome.
 Check the Docker context first. The outage runner operates on the local
-project named payflow-m6-drill. The override adds a marker that the driver
+project named payflow-v1-drill. The override adds a marker that the driver
 and database restore script check before running. Reserve that project
 name solely for this exercise. Use a separate checkout for real deployments.
 On Windows the bootstrap uses Git for Windows OpenSSL. Run from the project
@@ -16,7 +33,7 @@ and source tree you control. Reserve ports 8443 and 3301 on loopback.
 npm ci
 npm --prefix frontend ci
 node ops/lab.mjs
-$files = @('-p','payflow-m6-drill','--env-file','ops/private.env','-f','ops/production.yml','-f','ops/drill.yml')
+$files = @('-p','payflow-v1-drill','--env-file','ops/private.env','-f','ops/production.yml','-f','ops/drill.yml')
 docker compose @files build api web
 docker compose @files up -d --wait --wait-timeout 300
 docker compose @files ps -a
@@ -24,7 +41,7 @@ node ops/https-smoke.mjs
 node ops/drill.mjs load
 node ops/drill.mjs recovery
 node ops/verify-monitoring.mjs
-Get-Content -Raw ops/restore-drill.sh | docker compose @files exec -T postgres sh -s -- payflow-m6-drill
+Get-Content -Raw ops/restore-drill.sh | docker compose @files exec -T postgres sh -s -- payflow-v1-drill
 Get-Content -Raw ops/check.sql | docker compose @files exec -T postgres psql -v ON_ERROR_STOP=1 -U provisioner -d payflow
 docker compose @files stop
 ```
@@ -55,7 +72,7 @@ its browser process. Use a trusted certificate chain for regular deployment.
 1. Use a dedicated single host with protected volumes. Install Docker Compose,
    arrange independent file secrets with an approved secret manager and prepare
    an exact HTTPS origin. Use the names at the end of [production.yml](production.yml).
-   The admin, migration, API, worker, signing, refresh and Grafana files each
+   The admin, migration, API, outbox, notify, merchant, reconcile, signing, refresh and Grafana files each
    require independent high-entropy values. Use at least 32 random bytes encoded
    as hex. Mount the TLS chain and matching private key as cert and key.
    Provide secret files readable by their assigned container UID and protect the
@@ -71,7 +88,7 @@ its browser process. Use a trusted certificate chain for regular deployment.
    GitHub separately. Set RELEASE to the matching full main SHA. Use
    `docker compose --env-file ops/private.env -f ops/production.yml config -q`.
    Inspect the image inventory and evaluate current OS advisories before promotion.
-4. Freeze writers and drain both workers. Take a consistent backup before an
+4. Freeze writers and drain all workers. Take a consistent backup before an
    upgrade. Start postgres and kafka with `up -d --wait postgres kafka`.
    Use the same Compose prefix with `run --rm --no-deps migrate`, then
    `run --rm --no-deps setup`. Check for a successful exit from each.
@@ -178,7 +195,7 @@ when changing the browser or TLS boundary.
 
 ## Simulated merchant delivery
 
-Run npm run worker:merchant with worker database credentials and
+Run npm run worker:merchant with the wallet_merchant database login and
 MERCHANT_RECEIVER pointing at an operator-controlled private HTTPS
 simulator or an HTTP listener on 127.0.0.1. Never use an external
 provider. Without the worker these events remain queued. Transfer
@@ -273,10 +290,10 @@ generated artifacts and stay out of Git. Never share volumes or secret files.
 
 ## Audit follow-up
 
-Reapply ops/grants.sql as schema owner on existing installations. This
+Complete the [worker upgrade](RELEASE.md#worker-upgrade) before applying ops/grants.sql as schema owner. This
 removes whole-table merchant privileges from the API role. Only the
-worker group can read signing keys among the runtime groups. Use
-`npm run worker:reconcile -- --once` for a scripted check with worker
+payflow_merchant group can read signing keys among the runtime groups. Use
+`npm run worker:reconcile -- --once` for a scripted check with wallet_reconcile
 credentials. Exit 0 means a clean run, 2 means recorded discrepancies,
 and 1 means the check failed. Inspect all nonzero exits. A scheduled
 worker keeps polling after reporting an error.

@@ -13,6 +13,11 @@ let requests = 0;
 let connected = false;
 let failures = 0;
 let lastProgress = 0;
+let consumerRecoveries = 0;
+export function consumerRecovery() {
+  consumerRecoveries++;
+  connected = false;
+}
 
 export function transaction(result: keyof typeof outcomes) {
   outcomes[result]++;
@@ -86,6 +91,9 @@ export async function exposition(role: string) {
       'payflow_worker_failures_total ' + failures,
       'payflow_worker_last_progress_seconds ' + lastProgress
     );
+  }
+  if (role === 'notifications') {
+    lines.push('payflow_consumer_recoveries_total ' + consumerRecoveries);
   }
   if (role === 'outbox') {
     const result = await query<{ pending: string; age: string }>(`SELECT count(*) pending,

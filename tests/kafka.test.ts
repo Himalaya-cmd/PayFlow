@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Admin, Producer } from '@platformatic/kafka';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as kafka from '../src/shared/events/kafka.js';
 import request from 'supertest';
 import { query } from '../src/shared/database/index.js';
 import {
@@ -73,6 +74,46 @@ async function payment() {
   expect(stored.rows).toHaveLength(1);
   return { from, to, event: envelope(stored.rows[0]!) };
 }
+
+it('drains one in-flight receipt on heartbeat stall, then resumes at the next committed partition offset', async () => {
+  const { event } = await payment();
+  const [claimed] = await claim(1);
+  expect(claimed?.event_id).toBe(event.eventId);
+  const producer = new Producer({ ...options(config), acks: -1 });
+  try {
+    await producer.send({
+      messages: [event, event].map(value => ({
+        topic: config.topic,
+        partition: 1,
+        value: Buffer.from(JSON.stringify(value)),
+      })),
+    });
+  } finally {
+    await producer.close();
+  }
+  expect(await finish(claimed!, true)).toBe(true);
+  const client = kafka.subscriber(config);
+  const factory = vi.spyOn(kafka, 'subscriber').mockReturnValueOnce(client);
+  const seen: bigint[] = [];
+  try {
+    await expect(
+      consume(config, AbortSignal.timeout(20000), async message => {
+        seen.push(message.offset);
+        // Inject only the control signal. Delivery, commit and group rejoin use real Kafka.
+        Reflect.apply(client.emit, client, ['consumer:heartbeat:stalled', {}]);
+        return handleDelivery(message);
+      })
+    ).rejects.toThrow('Notification subscription interrupted');
+  } finally {
+    factory.mockRestore();
+  }
+  expect(seen).toEqual([0n]);
+  expect(await read(1)).toEqual([{ offset: 1n, partition: 1, outcome: 'duplicate' }]);
+  expect(
+    (await query('SELECT FROM notifications WHERE event_id=$1', [event.eventId])).rowCount
+  ).toBe(1);
+  expect((await query('SELECT * FROM reconciliation_issues')).rowCount).toBe(0);
+});
 
 it('recovers an exited publisher after broker ACK, fences stale writes and deduplicates across consumer restarts', async () => {
   const { from, to, event } = await payment();

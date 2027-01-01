@@ -54,3 +54,5 @@ ops/private.env
 ops/results/
 *.dump
 docker/postgres_data/
+
+ops/local/

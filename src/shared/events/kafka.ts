@@ -84,6 +84,9 @@ export function subscriber(config: KafkaConfig) {
   return new Consumer({
     ...options(config),
     groupId: config.group,
+    heartbeatStallTimeout: 12000,
+    sessionTimeout: 15000,
+    heartbeatInterval: 3000,
     autocommit: false,
     keepPositionsOnRebalance: false,
     maxWaitTime: 500,

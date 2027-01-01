@@ -49,12 +49,17 @@ jobs:
       - run: npm --prefix frontend run e2e
         env:
           PAYFLOW_BROWSER: chromium
+      - name: Start and verify the local demo with fresh secrets and volumes
+        run: |
+          npm run demo
+          npm run demo -- verify
+          npm run demo -- stop
       - name: Verify the release images in a disposable network
         env:
           PAYFLOW_BROWSER: chromium
         run: |
           node ops/lab.mjs
-          files=(--project-name payflow-m6-drill --env-file ops/private.env -f ops/production.yml -f ops/drill.yml)
+          files=(--project-name payflow-v1-drill --env-file ops/private.env -f ops/production.yml -f ops/drill.yml)
           trap 'docker compose "${files[@]}" down' EXIT
           docker compose "${files[@]}" build api web
           docker compose "${files[@]}" up -d --wait --wait-timeout 300
@@ -62,12 +67,18 @@ jobs:
           node ops/drill.mjs load
           node ops/drill.mjs recovery
           node ops/verify-monitoring.mjs
-          docker compose "${files[@]}" exec -T postgres sh -s -- payflow-m6-drill < ops/restore-drill.sh
+          mkdir -p ops/results
+          files+=(-f ops/reliability.yml)
+          docker compose "${files[@]}" up -d --wait --wait-timeout 300
+          node ops/drill.mjs lab
+          node ops/drill.mjs inspect
+          node ops/verify-monitoring.mjs
+          docker compose "${files[@]}" exec -T postgres sh -s -- payflow-v1-drill < ops/restore-drill.sh
       - name: Package verified release images
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
-          docker tag payflow-api:m6 payflow-api:$GITHUB_SHA
-          docker tag payflow-web:m6 payflow-web:$GITHUB_SHA
+          docker tag payflow-api:rc1 payflow-api:$GITHUB_SHA
+          docker tag payflow-web:rc1 payflow-web:$GITHUB_SHA
           docker save payflow-api:$GITHUB_SHA payflow-web:$GITHUB_SHA | gzip > "$RUNNER_TEMP/payflow.tar.gz"
           cd "$RUNNER_TEMP"
           sha256sum payflow.tar.gz > payflow.tar.gz.sha256

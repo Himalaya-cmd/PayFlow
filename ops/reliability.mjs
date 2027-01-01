@@ -8,7 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 // Called only after the command-line driver verifies the fixed local project and fixtures.
 export async function lab({ api, fixture, invoke, sql, settled, poll, compose }) {
-  assert.equal(invoke(['exec', '-T', 'api', 'printenv', 'PAYFLOW_DISPOSABLE']), 'payflow-m6-drill');
+  assert.equal(invoke(['exec', '-T', 'api', 'printenv', 'PAYFLOW_DISPOSABLE']), 'payflow-v1-drill');
   const docker = args => execFileSync('docker', args, { encoding: 'utf8', timeout: 60000 }).trim();
   const report = {
     recordedAt: new Date().toISOString(),
@@ -152,6 +152,9 @@ export async function lab({ api, fixture, invoke, sql, settled, poll, compose })
     'Kafka outage and recovery',
     1,
     async ({ pay, observe }) => {
+      const started = () =>
+        docker(['inspect', '--format', '{{.State.StartedAt}}', 'payflow-v1-drill-notifications-1']);
+      const initial = started();
       try {
         stop('kafka');
         await pay(a, dest);
@@ -165,17 +168,9 @@ export async function lab({ api, fixture, invoke, sql, settled, poll, compose })
       } finally {
         start('kafka');
       }
-      // A connected consumer can stall after a broker restart. Check the
-      // receipt before intervening and preserve group offsets on restart.
-      await poll('broker publication', () => snapshot().backlog === 0);
-      const deadline = Date.now() + 45000;
-      while (Date.now() < deadline) {
-        const current = snapshot();
-        if (current.receipts === current.events) return;
-        await sleep(1500);
-      }
-      console.log('Published receipt missing after 45 seconds. Restarting notification consumer.');
-      invoke(['restart', 'notifications']);
+      await settled();
+      assert.equal(started(), initial, 'Notification worker restarted');
+      console.log('Broker recovered with the original consumer process');
     },
     { 201: 1 }
   );
@@ -278,9 +273,9 @@ export async function lab({ api, fixture, invoke, sql, settled, poll, compose })
             '--no-stream',
             '--format',
             '{{.Name}} {{.CPUPerc}} {{.MemUsage}}',
-            'payflow-m6-drill-api-1',
-            'payflow-m6-drill-postgres-1',
-            ...(mode === 'Redis bucket' ? ['payflow-m6-drill-redis-1'] : []),
+            'payflow-v1-drill-api-1',
+            'payflow-v1-drill-postgres-1',
+            ...(mode === 'Redis bucket' ? ['payflow-v1-drill-redis-1'] : []),
           ],
           { timeout: 30000 }
         );

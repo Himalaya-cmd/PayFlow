@@ -21,6 +21,12 @@ export class Problem extends Error {
 }
 export function explain(error: unknown) {
   if (error instanceof Problem) return error.message;
+  if (import.meta.env.DEV && !import.meta.env.TEST && error instanceof TypeError)
+    return (
+      'Cannot reach the local API. Check that PayFlow is running at ' +
+      new URL(root, window.location.origin).origin +
+      ' and that the configured ports match.'
+    );
   return 'Could not reach PayFlow. Check your connection and try again.';
 }
 

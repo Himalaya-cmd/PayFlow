@@ -15,10 +15,14 @@ GRANT INSERT ON wallet_openings, payment_outbox TO payflow_api;
 GRANT SELECT(event_id,aggregate_id,amount_paise) ON payment_outbox TO payflow_api;
 GRANT SELECT ON notifications TO payflow_api;
 
-GRANT SELECT, UPDATE(lease_id,ready_at,attempts,published_at) ON payment_outbox TO payflow_worker;
-GRANT SELECT(transaction_id,destination_wallet_id,amount) ON payment_requests TO payflow_worker;
-GRANT SELECT(id,user_id) ON wallets TO payflow_worker;
-GRANT SELECT, INSERT ON notifications, notification_dead_letters TO payflow_worker;
+GRANT SELECT, UPDATE(lease_id,ready_at,attempts,published_at) ON payment_outbox TO payflow_outbox;
+GRANT SELECT(event_id,aggregate_id,amount_paise,occurred_at,event_type,schema_version,published_at)
+  ON payment_outbox TO payflow_notify;
+GRANT SELECT(transaction_id,destination_wallet_id,amount) ON payment_requests TO payflow_notify;
+GRANT SELECT(id,user_id) ON wallets TO payflow_notify;
+GRANT INSERT ON notifications, notification_dead_letters TO payflow_notify;
+GRANT SELECT(event_id) ON notifications TO payflow_notify;
+GRANT SELECT(event_id,aggregate_id,reason) ON notification_dead_letters TO payflow_notify;
 GRANT SELECT ON treasury TO payflow_api;
 GRANT SELECT, INSERT ON funding_intents, funding_events, payment_returns TO payflow_api;
 -- Row locks need one UPDATE privilege. Immutable triggers still reject edits.
@@ -29,12 +33,12 @@ GRANT SELECT(id,owner_id,wallet_id,name,created_at), INSERT(owner_id,wallet_id,n
 GRANT SELECT, INSERT ON merchant_orders, checkout_attempts TO payflow_api;
 GRANT UPDATE(reference) ON merchant_orders TO payflow_api;
 GRANT INSERT ON merchant_deliveries TO payflow_api;
-GRANT SELECT, UPDATE(lease,due_at,attempts,delivered_at,dead_at) ON merchant_deliveries TO payflow_worker;
-GRANT SELECT(id,signing_key) ON merchants TO payflow_worker;
-GRANT SELECT(id,merchant_id,reference) ON merchant_orders TO payflow_worker;
-GRANT SELECT(id,amount) ON transactions TO payflow_worker;
+GRANT SELECT, UPDATE(lease,due_at,attempts,delivered_at,dead_at) ON merchant_deliveries TO payflow_merchant;
+GRANT SELECT(id,signing_key) ON merchants TO payflow_merchant;
+GRANT SELECT(id,merchant_id,reference) ON merchant_orders TO payflow_merchant;
+GRANT SELECT(id,amount) ON transactions TO payflow_merchant;
 GRANT SELECT ON operators TO payflow_api, payflow_review;
 GRANT SELECT ON review_health, review_dead, review_payments, operator_audit, reconciliation_runs TO payflow_review;
 GRANT EXECUTE ON FUNCTION replay_dead(uuid,uuid,text) TO payflow_review;
-GRANT EXECUTE ON FUNCTION reconcile_now() TO payflow_worker;
-GRANT SELECT(issues,checked_at) ON reconciliation_runs TO payflow_worker;
+GRANT EXECUTE ON FUNCTION reconcile_now() TO payflow_reconcile;
+GRANT SELECT(issues,checked_at) ON reconciliation_runs TO payflow_reconcile;

@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Lab, type LabData } from './Lab';
 import { useState } from 'react';
+import { z } from 'zod';
 import { Link } from 'react-router-dom';
 import { api, explain } from './api';
 import { Alert, Loading } from './shared';
@@ -34,7 +35,7 @@ type Report = {
   dead: Dead[];
   canReplay: boolean;
   runs: { id: string; checked_at: string; issues: string; details: unknown[]; totals: unknown[] }[];
-  audit: { id: string; action: string; occurred_at: string; target: string }[];
+  audit: { id: string; actor: string; action: string; occurred_at: string; target: string }[];
 };
 export function OperatorLink() {
   const access = useQuery({
@@ -49,6 +50,7 @@ export function OperatorLink() {
 }
 export function Operator() {
   const [id, setId] = useState('');
+  const [invalid, setInvalid] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const report = useQuery({
@@ -70,7 +72,20 @@ export function Operator() {
     }
   }
   const data = report.data;
-  if (report.error) return <Alert text={explain(report.error)} />;
+  if (report.error)
+    return (
+      <section>
+        <Alert text={explain(report.error)} />
+        <button className="textBtn" onClick={() => report.refetch()}>
+          Retry report
+        </button>
+        {id && (
+          <button className="textBtn ml-4" onClick={() => setId('')}>
+            Show recent payments
+          </button>
+        )}
+      </section>
+    );
   if (!data) return <Loading />;
   return (
     <section className="grid gap-5">
@@ -103,19 +118,38 @@ export function Operator() {
         <article className="panel grid gap-3 min-w-0">
           <h2>Payment investigation</h2>
           <form
-            className="flex gap-2"
+            key={id}
+            className="flex flex-wrap gap-2"
             onSubmit={e => {
               e.preventDefault();
-              setId(String(new FormData(e.currentTarget).get('id')).trim());
+              const value = String(new FormData(e.currentTarget).get('id')).trim();
+              if (value && !z.string().uuid().safeParse(value).success) {
+                setInvalid(true);
+                return;
+              }
+              setInvalid(false);
+              setId(value);
             }}
           >
             <input
               name="id"
+              className="min-w-0 flex-1"
+              defaultValue={id}
+              aria-invalid={invalid}
+              onChange={() => setInvalid(false)}
               aria-label="Transaction ID"
               placeholder="Transaction ID or blank for recent"
             />
             <button className="primary">Search</button>
           </form>
+          {invalid && (
+            <Alert text="Enter a valid transaction ID or leave it blank for recent payments." />
+          )}
+          {id && (
+            <button className="textBtn" onClick={() => setId('')}>
+              Show recent payments
+            </button>
+          )}
           {!data.payments.length && <p>No matching attempts.</p>}
           {data.payments.map((p, i) => (
             <details
@@ -187,6 +221,7 @@ export function Operator() {
             {data.audit.map(entry => (
               <div key={entry.id} className="my-3">
                 <strong>{entry.action}</strong>
+                <p>Operator {entry.actor}</p>
                 <p>
                   {date(entry.occurred_at)} · {entry.target}
                 </p>

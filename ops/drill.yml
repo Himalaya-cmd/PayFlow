@@ -2,7 +2,7 @@
 services:
   postgres:
     environment:
-      PAYFLOW_DISPOSABLE: payflow-m6-drill
+      PAYFLOW_DISPOSABLE: payflow-v1-drill
   api:
     environment:
       PAYMENT_LIMIT: '22'

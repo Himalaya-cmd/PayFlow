@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { URL } from 'node:url';
+import { clip } from './clip.mjs';
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const open = (page, name) => page.getByRole('link', { name, exact: true }).first().click();
@@ -214,13 +215,21 @@ export async function exercise({ browser, base, password, db }) {
   await expect(page.locator('svg title').filter({ hasText: 'Checkout QR code' })).toHaveCount(1);
   await page.evaluate(() => globalThis.scrollTo(0, 0));
   await page.screenshot({ path: 'test-results/merchant.png', fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fits(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await mobile.reload();
   await visible(mobile, 'Payment timeline');
   await visible(mobile, 'Partially returned · ₹1.25');
+  await mobile.screenshot({ path: 'test-results/timeline.png', fullPage: true });
+  const pause = await clip(mobile);
+  await pause();
   await open(mobile, 'Overview');
+  await pause();
   await open(mobile, 'Add money');
   await fill(mobile, 'Top-up amount', '150');
   await mobile.getByText('Deliver twice', { exact: true }).click();
+  await pause();
   await fits(mobile);
   await mobile.route('**/api/v1/operations/topups', async route => {
     if (route.request().method() !== 'POST') {
@@ -233,16 +242,20 @@ export async function exercise({ browser, base, password, db }) {
   });
   await button(mobile, 'Simulate ₹150.00 top-up').click();
   await visible(mobile, 'Retry original request');
+  await pause();
   await mobile.unroute('**/api/v1/operations/topups');
   await mobile.reload();
+  await pause();
   await button(mobile, 'Retry original request').click();
   await visible(mobile, 'Available now ₹157.25');
   await visible(mobile, 'Done');
   await mobile.evaluate(() => globalThis.scrollTo(0, 0));
   await fits(mobile);
   await mobile.screenshot({ path: 'test-results/funding.png', fullPage: true });
+  await pause();
   await open(mobile, 'Overview');
   await visible(mobile, '₹157.25');
+  await pause(true);
   await mobile.setViewportSize({ width: 1440, height: 900 });
   await mobile.screenshot({ path: 'test-results/customer.png', fullPage: true });
   console.log('PASS timeline and duplicate signed funding across lost confirmation and reload');
@@ -255,6 +268,17 @@ export async function exercise({ browser, base, password, db }) {
   await visible(page, 'No outstanding dead letters.');
   await fits(page);
   await page.screenshot({ path: 'test-results/operator.png', fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fits(page);
+  await fill(page, 'Transaction ID', 'bad-id');
+  await button(page, 'Search').click();
+  await visible(page, 'Enter a valid transaction ID or leave it blank for recent payments.');
+  await fill(page, 'Transaction ID', randomUUID());
+  await button(page, 'Search').click();
+  await visible(page, 'No matching attempts.');
+  await button(page, 'Show recent payments').click();
+  await expect(page.getByLabel('Transaction ID')).toHaveValue('');
+  await fits(page);
   console.log('PASS restricted operator report and reconciliation');
   expect(errors).toEqual([]);
   console.log('PASS merchant onboarding, QR link, checkout, receipt, partial refund and net sales');

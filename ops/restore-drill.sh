@@ -3,7 +3,7 @@
 set -eu
 test "$POSTGRES_USER" = provisioner
 test "$POSTGRES_DB" = payflow
-test "$1" = payflow-m6-drill
+test "$1" = payflow-v1-drill
 test "$PAYFLOW_DISPOSABLE" = "$1"
 umask 077
 directory=$(mktemp -d)

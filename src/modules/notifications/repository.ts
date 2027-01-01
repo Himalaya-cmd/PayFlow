@@ -1,6 +1,18 @@
 import { query } from '../../shared/database/index.js';
 import type { Completion } from '../../shared/events/payment.js';
 
+// Distinguish quiet periods from a live stream which no longer fetches.
+// A quarantined record requires explicit review, never a restart loop.
+export async function overdueReceipt() {
+  const result = await query(`SELECT 1 FROM payment_outbox o
+    WHERE o.published_at < now() - interval '20 seconds'
+      AND NOT EXISTS (SELECT FROM notifications n WHERE n.event_id=o.event_id)
+      AND NOT EXISTS (SELECT FROM notification_dead_letters d
+        WHERE d.event_id=o.event_id AND d.aggregate_id=o.aggregate_id AND d.reason='retries_exhausted')
+    LIMIT 1`);
+  return result.rowCount === 1;
+}
+
 // Only an authoritative, matching completion can select a recipient.
 // The event PK is also the deduplication key, including on concurrent replays.
 export async function persistNotification(event: Completion) {

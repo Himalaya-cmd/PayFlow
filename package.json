@@ -4,6 +4,7 @@
   "description": "Digital wallet and payment backend - educational project",
   "main": "dist/index.js",
   "scripts": {
+    "demo": "node ops/demo.mjs",
     "build": "tsc",
     "start": "node dist/index.js",
     "dev": "tsx watch src/index.ts",

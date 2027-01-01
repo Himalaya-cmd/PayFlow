@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
 export async function inspectLab({ api, sql, invoke }) {
-  assert.equal(invoke(['exec', '-T', 'api', 'printenv', 'PAYFLOW_DISPOSABLE']), 'payflow-m6-drill');
+  assert.equal(invoke(['exec', '-T', 'api', 'printenv', 'PAYFLOW_DISPOSABLE']), 'payflow-v1-drill');
   const report = JSON.parse(readFileSync('results/latest.json', 'utf8'));
   assert.ok(report.finishedAt && report.scenarios.length === 9 && report.benchmarks.length === 2);
   const cert = new X509Certificate(readFileSync('secrets/cert'));

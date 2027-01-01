@@ -17,16 +17,12 @@ x-config: &config
   BROWSER_ORIGIN: ${BROWSER_ORIGIN:?Set exact HTTPS origin}
   KAFKA_HOST: kafka
   KAFKA_PORT: 29092
+x-metrics: &metrics
+  <<: *config
+  METRICS_HOST: 0.0.0.0
+  METRICS_PORT: 9464
 x-worker: &worker
   <<: *app
-  environment:
-    <<: *config
-    DB_USER: wallet_worker
-    METRICS_HOST: 0.0.0.0
-    METRICS_PORT: 9464
-  secrets:
-    - source: worker
-      target: DB_PASSWORD
   restart: unless-stopped
   healthcheck:
     interval: 15s
@@ -38,12 +34,14 @@ x-worker: &worker
     migrate: {condition: service_completed_successfully}
 services:
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     command: ["redis-server","--save","","--appendonly","no"]
     networks: [data]
     restart: unless-stopped
   reconcile:
     <<: *worker
+    environment: {<<: *metrics, DB_USER: wallet_reconcile}
+    secrets: [{source: reconcile, target: DB_PASSWORD}]
     command: [cli/reconcile]
   postgres:
     image: postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
@@ -53,10 +51,11 @@ services:
       POSTGRES_DB: payflow
       POSTGRES_PASSWORD_FILE: /run/secrets/admin
       POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
-    secrets: [admin,api,worker,migration]
+    secrets: [admin,api,outbox,notify,merchant,reconcile,migration]
     volumes:
       - db:/var/lib/postgresql/data
       - ./create-roles.sql:/bootstrap/create-roles.sql:ro
+      - ./worker-logins.sql:/bootstrap/worker-logins.sql:ro
       - ./init.sh:/docker-entrypoint-initdb.d/roles.sh:ro
     networks: [data]
     healthcheck:
@@ -85,7 +84,7 @@ services:
     networks: [data]
     volumes: [broker:/var/lib/kafka/data]
     healthcheck:
-      test: ["CMD","/opt/kafka/bin/kafka-topics.sh","--bootstrap-server","kafka:29092","--list"]
+      test: ["CMD","/bin/bash","-c","exec 3<>/dev/tcp/127.0.0.1/29092"]
       interval: 20s
       timeout: 15s
       retries: 10
@@ -105,12 +104,7 @@ services:
   setup:
     <<: *app
     command: [cli/events, setup]
-    environment:
-      <<: *config
-      DB_USER: wallet_worker
-    secrets:
-      - source: worker
-        target: DB_PASSWORD
+    environment: {KAFKA_HOST: kafka, KAFKA_PORT: 29092}
     depends_on:
       kafka: {condition: service_healthy}
     healthcheck: {disable: true}
@@ -122,7 +116,7 @@ services:
       PORT: 3000
       METRICS_HOST: 0.0.0.0
       METRICS_PORT: 9464
-      TRUSTED_PROXY_IP: '172.30.73.250'
+      TRUSTED_PROXY_IP: '${DATA_PREFIX:-172.30.73}.250'
       REDIS_URL: redis://redis:6379
     secrets:
       - source: api
@@ -134,10 +128,26 @@ services:
       migrate: {condition: service_completed_successfully}
   outbox:
     <<: *worker
+    environment: {<<: *metrics, DB_USER: wallet_outbox}
+    secrets: [{source: outbox, target: DB_PASSWORD}]
     command: [cli/events, outbox]
   notifications:
     <<: *worker
+    environment: {<<: *metrics, DB_USER: wallet_notify}
+    secrets: [{source: notify, target: DB_PASSWORD}]
     command: [cli/events, notifications]
+  merchant:
+    <<: *app
+    profiles: [callbacks]
+    command: [cli/merchant]
+    environment:
+      <<: *config
+      DB_USER: wallet_merchant
+      MERCHANT_RECEIVER:
+    secrets: [{source: merchant, target: DB_PASSWORD}]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck: {disable: true}
   web:
     image: payflow-web:${RELEASE:-local}
     build:
@@ -154,7 +164,7 @@ services:
     ports: ["127.0.0.1:${HTTPS_PORT:-8443}:8443"]
     networks:
       edge: {}
-      data: {ipv4_address: 172.30.73.250}
+      data: {ipv4_address: "${DATA_PREFIX:-172.30.73}.250"}
   prometheus:
     image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
     restart: unless-stopped
@@ -190,7 +200,7 @@ networks:
   data:
     internal: true
     ipam:
-      config: [{subnet: 172.30.73.0/24}]
+      config: [{subnet: "${DATA_PREFIX:-172.30.73}.0/24"}]
   edge: {}
 volumes:
   db: {}
@@ -198,12 +208,15 @@ volumes:
   samples: {}
   dashboards: {}
 secrets:
-  admin: {file: ./secrets/admin}
-  migration: {file: ./secrets/migration}
-  worker: {file: ./secrets/worker}
-  api: {file: ./secrets/api}
-  JWT_ACCESS_SECRET: {file: ./secrets/access}
-  JWT_REFRESH_SECRET: {file: ./secrets/refresh}
-  cert: {file: ./secrets/cert}
-  key: {file: ./secrets/key}
-  grafana: {file: ./secrets/grafana}
+  admin: {file: "${SECRET_DIR:-./secrets}/admin"}
+  migration: {file: "${SECRET_DIR:-./secrets}/migration"}
+  outbox: {file: "${SECRET_DIR:-./secrets}/outbox"}
+  notify: {file: "${SECRET_DIR:-./secrets}/notify"}
+  merchant: {file: "${SECRET_DIR:-./secrets}/merchant"}
+  reconcile: {file: "${SECRET_DIR:-./secrets}/reconcile"}
+  api: {file: "${SECRET_DIR:-./secrets}/api"}
+  JWT_ACCESS_SECRET: {file: "${SECRET_DIR:-./secrets}/access"}
+  JWT_REFRESH_SECRET: {file: "${SECRET_DIR:-./secrets}/refresh"}
+  cert: {file: "${SECRET_DIR:-./secrets}/cert"}
+  key: {file: "${SECRET_DIR:-./secrets}/key"}
+  grafana: {file: "${SECRET_DIR:-./secrets}/grafana"}

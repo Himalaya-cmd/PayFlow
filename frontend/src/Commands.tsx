@@ -134,7 +134,8 @@ export function Refund({
   reversible: boolean;
 }) {
   const [value, setValue] = useState('');
-  const [reverse, setReverse] = useState(false);
+  const [requestedReversal, setReverse] = useState(false);
+  const reverse = reversible && requestedReversal;
   const amount = paise(value);
   return (
     <details className="my-3">

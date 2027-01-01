@@ -18,7 +18,7 @@ it('allows ordinary runtime DML while denying destructive schema and financial o
   const suffix = randomUUID().replaceAll('-', '');
   const ddl = async (file: string) =>
     (await readFile('ops/' + file + '.sql', 'utf8')).replace(
-      /payflow_(api|worker|migrator|review)/g,
+      /payflow_(api|outbox|notify|merchant|reconcile|migrator|review)/g,
       '$1_' + suffix
     );
   async function denied(sql: string) {
@@ -77,9 +77,26 @@ it('allows ordinary runtime DML while denying destructive schema and financial o
       'DELETE FROM operator_audit',
     ])
       await denied(sql);
-    await client.query('SET LOCAL ROLE worker_' + suffix);
-    await client.query('SELECT id,signing_key FROM merchants LIMIT 0');
+    await client.query('SET LOCAL ROLE outbox_' + suffix);
     await client.query('UPDATE payment_outbox SET attempts=attempts+1,lease_id=gen_random_uuid()');
+    await denied('SELECT signing_key FROM merchants');
+    await denied('SELECT reconcile_now()');
+    await denied('INSERT INTO notifications DEFAULT VALUES');
+    await client.query('SET LOCAL ROLE merchant_' + suffix);
+    await client.query('SELECT id,signing_key FROM merchants LIMIT 0');
+    await client.query('UPDATE merchant_deliveries SET attempts=attempts+1 WHERE false');
+    await denied('UPDATE payment_outbox SET attempts=attempts+1');
+    await denied('SELECT balance FROM wallets');
+    await denied('SELECT reconcile_now()');
+    await client.query('SET LOCAL ROLE reconcile_' + suffix);
+    expect((await client.query('SELECT reconcile_now() issues')).rows[0].issues).toBe('0');
+    await denied('SELECT signing_key FROM merchants');
+    await denied('INSERT INTO notifications DEFAULT VALUES');
+    await denied('SELECT balance FROM wallets');
+    await client.query('SET LOCAL ROLE notify_' + suffix);
+    await denied('SELECT signing_key FROM merchants');
+    await denied('UPDATE payment_outbox SET attempts=attempts+1');
+    await denied('SELECT reconcile_now()');
     await client.query(`INSERT INTO notifications(event_id,user_id) SELECT o.event_id,w.user_id FROM payment_outbox o
       JOIN payment_requests p ON p.transaction_id=o.aggregate_id JOIN wallets w ON w.id=p.destination_wallet_id`);
     for (const sql of [

@@ -205,7 +205,7 @@ export function Merchant() {
             </div>
             {!data.orders.length && <p className="sub mt-4">No orders on this page.</p>}
             {data.orders.map(o => (
-              <article className="order break-words" key={o.id}>
+              <article className="order min-w-0 [overflow-wrap:anywhere]" key={o.id}>
                 <div className="between">
                   <strong>{o.reference}</strong>
                   <strong>{inr(o.amountPaise)}</strong>

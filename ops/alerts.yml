@@ -1,6 +1,11 @@
 groups:
   - name: money
     rules:
+      - alert: PayFlowConsumerUnhealthy
+        expr: payflow_worker_ready{job="notifications"} == 0 or up{job="notifications"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations: { summary: "Inspect consumer membership, offsets and outstanding receipts" }
       - alert: PayFlowLedgerDiscrepancy
         expr: payflow_reconciliation_issues > 0
         labels: { severity: critical }

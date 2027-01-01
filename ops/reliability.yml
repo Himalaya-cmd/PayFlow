@@ -2,7 +2,7 @@
 services:
   api:
     environment:
-      PAYFLOW_DISPOSABLE: payflow-m6-drill
+      PAYFLOW_DISPOSABLE: payflow-v1-drill
       REDIS_URL: redis://redis:6379
       PAYMENT_LIMIT: '10000'
       LOGIN_LIMIT: '150'

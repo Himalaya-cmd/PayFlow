@@ -1,5 +1,45 @@
 # Payment Reliability Lab
 
+## Release checks · 1 January 2027
+
+Run `npm test -- tests/independent.test.ts tests/kafka.test.ts --reporter=verbose`
+with the development dependencies running. The two-file run passed 8 tests.
+[The burst](../tests/independent.test.ts) opened 100 separate senders with
+500 paise each and 100 empty recipients in a disposable PostgreSQL database.
+One Promise.all submitted 100 different keys and amounts 1–100 paise through
+Supertest against Express. All 100 returned 201. SQL matched every wallet,
+key, amount, debit, credit and outbox row. The 5,050 paise moved produced
+200 entries. Total inventory including treasury stayed at 1,000,050,000
+paise and reconcile_now returned zero.
+
+On the Windows host described below, time from batch start to each response
+was 3,264.84 / 3,897.71 / 3,910.78 ms at p50 / p95 / p99. Last completion
+was 3,928.57 ms. Setup was excluded. The frontend tests overlapped part of
+the two-file run. This measures a burst through the HTTP handler and shared
+pool, without nginx, TLS or 100 simultaneous database connections. An earlier
+overloaded suite during image scanning saw only 73 of 100 responses reach
+201. The other outcomes were not classified. Do not infer capacity from
+either run. Existing same-key and contested-balance probes remain separate.
+
+### Broker recovery
+
+The historical runs below include interventions. A diagnostic with a raw
+Kafka iterator reproduced a failed fetch followed by heartbeats without
+delivery of an acknowledged record. This isolates a failure mode but does
+not establish the exact cause of every earlier stall. The [consumer](../src/modules/notifications/consumer.ts)
+now handles explicit heartbeat stalls and lost membership. An idle probe
+checks for published events missing a receipt for over 20 seconds, excluding
+canonical exhausted deliveries. Quiet queues alone do not cause restarts.
+After the in-flight handler completes, the supervisor rejoins the same group
+from committed offsets. A failed offset commit can repeat delivery. Receipt
+uniqueness makes this safe. Order is per partition, with no global order.
+
+The [Kafka test](../tests/kafka.test.ts) injects a stall during offset 0 and
+checks that the next subscription reads offset 1 as a duplicate with one
+durable receipt. Both disposable outage drivers require recovery with the
+original worker and have no manual restart fallback. A persistently missing
+record beyond broker retention requires investigation and controlled replay.
+
 ## How to read the measurements
 
 The [runbook](RUNBOOK.md#payment-reliability-lab) starts only the marked

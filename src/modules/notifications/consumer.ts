@@ -4,8 +4,8 @@ import { z } from 'zod';
 import { completionSchema } from '../../shared/events/payment.js';
 import { subscriber, type KafkaConfig } from '../../shared/events/kafka.js';
 import { logger } from '../../shared/logging/index.js';
-import { workerState } from '../../shared/metrics.js';
-import { persistNotification, quarantine, type Position } from './repository.js';
+import { consumerRecovery, workerState } from '../../shared/metrics.js';
+import { overdueReceipt, persistNotification, quarantine, type Position } from './repository.js';
 
 export interface Delivery extends Position {
   value?: Buffer;
@@ -66,6 +66,7 @@ export async function handleDelivery(record: Delivery) {
 
 export async function consume(config: KafkaConfig, signal: AbortSignal, handle = handleDelivery) {
   const consumer = subscriber(config);
+  let recovering = false;
   try {
     const stream = await consumer.consume({
       topics: [config.topic],
@@ -76,24 +77,61 @@ export async function consume(config: KafkaConfig, signal: AbortSignal, handle =
     logger.info('Notification consumer started');
     workerState(true);
     let busy = false;
+    let checking = false;
+    let progress = performance.now();
     const stop = () => {
       if (!busy) stream.destroy();
     };
+    // Finish the in-flight durable outcome and its explicit offset commit before
+    // leaving. Never start a second iterator while this delivery is unsettled.
+    const recover = (reason: string) => {
+      if (recovering || signal.aborted) return;
+      recovering = true;
+      consumerRecovery();
+      logger.warn({ reason }, 'Rejoining notification group from committed offsets');
+      stop();
+    };
+    const stalled = () => recover('heartbeat_stalled');
+    const lost = () => recover('group_lost');
+    consumer.on('consumer:heartbeat:stalled', stalled);
+    consumer.on('consumer:group:lost', lost);
+    const timer = setInterval(() => {
+      if (checking || busy || recovering || signal.aborted || performance.now() - progress < 20000)
+        return;
+      checking = true;
+      const observed = progress;
+      void overdueReceipt()
+        .then(overdue => {
+          if (overdue && !busy && observed === progress) recover('receipt_overdue');
+        })
+        .catch(() => logger.warn('Notification progress check unavailable'))
+        .finally(() => {
+          checking = false;
+        });
+    }, 10000);
+    timer.unref();
     signal.addEventListener('abort', stop, { once: true });
     try {
       if (signal.aborted) return;
       for await (const message of stream as AsyncIterable<Delivery>) {
-        if (signal.aborted) break;
+        if (signal.aborted || recovering) break;
         busy = true;
         await handle(message);
-        workerState(true, true);
+        progress = performance.now();
+        workerState(!recovering, true);
         busy = false;
-        if (signal.aborted) break;
+        if (signal.aborted || recovering) break;
       }
+      if (recovering) throw new Error('Notification subscription interrupted');
     } finally {
+      clearInterval(timer);
+      // Fence an unfinished SQL probe from a previous consumer generation.
+      progress = -1;
+      consumer.off('consumer:heartbeat:stalled', stalled);
+      consumer.off('consumer:group:lost', lost);
       signal.removeEventListener('abort', stop);
     }
   } finally {
-    await consumer.close();
+    await consumer.close(true);
   }
 }
